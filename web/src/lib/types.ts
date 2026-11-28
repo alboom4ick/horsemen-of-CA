@@ -1,0 +1,127 @@
+// Shared types for Deep Zoom. The server (deepzoom.py) is the source of truth for API shapes.
+
+export type PictureKind = "drawing" | "diagram" | "chart" | "map";
+export type Via = "start" | "part" | "option" | "question" | "out" | "experiment" | "wider";
+
+export interface Direction {
+  title: string;
+  teaser?: string;
+  kind?: PictureKind;
+}
+
+export interface Verify {
+  ok: boolean;
+  issues: string[];
+  severity?: "minor" | "major" | string;
+  score?: number;
+  better_prompt?: string;
+}
+export type VerifyState = Verify | "pending" | null | undefined;
+
+/** One level of the journey: a picture plus its story. */
+export interface LevelNode {
+  id: string;
+  parent: string | null;
+  children: Record<string, string>; // action key -> child id
+  via: Via;
+  viaText?: string;
+  edgeVia?: Via;
+  title: string;
+  state: "planning" | "drawing" | "done";
+  // from /api/level
+  narration?: string;
+  picture_kind?: PictureKind;
+  picture_prompt?: string;
+  zoom_targets?: string[];
+  directions?: Direction[];
+  wider?: Direction[];
+  contains_label?: string;
+  subject?: string;
+  sim_brief?: string;
+  // from /api/draw
+  svg?: string;
+  drawn?: string;
+  engine?: string;
+  alt_prompt?: string;
+  // checks and simulation
+  verify?: VerifyState;
+  retried?: boolean;
+  sim?: SimSpec | null;
+  // zoom-out bookkeeping: the label of the child we came from
+  childLabel?: string;
+  childId?: string;
+}
+
+export interface Action {
+  type: "start" | "part" | "option" | "question" | "wider";
+  value: string;
+}
+
+export interface LevelResponse {
+  title: string;
+  narration: string;
+  picture_kind: PictureKind;
+  picture_prompt: string;
+  zoom_targets: string[];
+  directions: Direction[];
+  wider: Direction[];
+  contains_label: string;
+  subject?: string;
+  sim_brief?: string;
+}
+
+export interface DrawResponse {
+  svg: string;
+  cached?: boolean;
+  seconds?: number;
+  prompt_used?: string;
+  engine?: string;
+  alt_prompt?: string;
+}
+
+export interface ExperimentOption {
+  title: string;
+  teaser: string;
+  idea: string;
+}
+
+/* ---------- LIVE: the simulation spec Gemini returns (validated on the server) ---------- */
+export interface SimParam { id: string; label: string; unit?: string; value: number; min: number; max: number; }
+export interface SimState { id: string; label?: string; unit?: string; init: number; }
+export interface SimDerived { id: string; label?: string; unit?: string; expr: string; }
+export interface SimBinding {
+  part: string;
+  attr: string;
+  expr: string;
+  origin?: string | [number, number];
+  increase_moves?: string;
+  range?: [number, number];
+  colors?: string[];
+}
+export interface SimSpec {
+  title?: string;
+  explain?: string;
+  time_scale?: number;
+  params: SimParam[];
+  state: SimState[];
+  derived?: SimDerived[];
+  equations: Record<string, string>;
+  events?: { when: string; set?: Record<string, string>; say?: string }[];
+  bindings?: SimBinding[];
+  attach?: { part: string; to: string; mode?: "rigid" | "pin" }[];
+  vectors?: { label: string; at: string | [number, number]; dx: string; dy: string; color: string }[];
+  trails?: { part: string; color: string }[];
+  flows?: { along: string; speed: string; count: number; color: string }[];
+  plots?: { title: string; x?: string; y?: string; series?: string[] }[];
+  readouts?: string[];
+  challenge?: { goal: string; check: string } | null;
+  what_if?: string[];
+  drawn?: Record<string, number>;
+}
+
+export interface WhatIfResponse {
+  say: string;
+  spec: SimSpec;
+  restart?: boolean;
+  state?: Record<string, number>;
+}

@@ -90,6 +90,34 @@ a browser tab on start).
 
 Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
 
+## Frontend: React + TypeScript (`web/`)
+
+The interface lives in `web/` (Vite + React 19 + TypeScript + zustand). The Python server stays the API and keeps the
+keys; it serves the built app at `/`. The original single-page UI is still at `/classic` (and at `/` if `web/dist`
+is missing).
+
+```bash
+cd web
+npm install          # once
+npm run build        # builds web/dist, then restart python3 deepzoom.py and open http://localhost:8020
+npm run dev          # while developing: http://localhost:5173 with hot reload (deepzoom.py must be running)
+npm run typecheck
+```
+
+Where things are:
+
+| Folder | What |
+|---|---|
+| `web/src/components/` | React UI: `TopBar`, `Stage`, `StartScreen`, `Player` (+ subtitles), `Journey` (node map), `Chat`, `LivePanel` |
+| `web/src/app/controller.ts` | The journey logic: `go` (new level), `navigate`, zoom in/out, bigger picture, Gemini picture checks, chat routing |
+| `web/src/engine/` | Imperative engines on the SVG: `stage.ts` (layers, zoom animations), `parts.ts` (label ↔ part), `narrator.ts` (voice, subtitles, player) |
+| `web/src/live/` | LIVE simulation: `expr.ts` (safe formula parser), `indexParts.ts`, `model.ts` (SimSpec, RK4), `engine.ts` (frames, drag, plots), `liveController.ts` |
+| `web/src/store/store.ts` | App state (nodes, chat messages, status, player, live) |
+| `web/src/lib/` | API client, types, helpers |
+| `web/src/styles/` | CSS, carried over 1:1 from the original page |
+
+To work in parallel without conflicts: one feature per short branch from `main`, `git pull` before you start.
+
 ## Other tools
 
 - `espresso_studio.py` — playground for Espresso requests with saved history.

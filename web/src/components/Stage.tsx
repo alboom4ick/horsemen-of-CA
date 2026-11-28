@@ -1,0 +1,56 @@
+import {useEffect, useRef} from "react";
+import {replay} from "../app/controller";
+import {dom} from "../engine/dom";
+import {bringToLife} from "../live/liveController";
+import {useStore} from "../store/store";
+import {Icon} from "./Icon";
+import {LivePanel} from "./LivePanel";
+import {Player, Subtitles} from "./Player";
+import {StartScreen} from "./StartScreen";
+import {StatusPill} from "./StatusPill";
+
+/** The picture viewport. Picture layers are added and animated by engine/stage.ts inside `.layers`. */
+export function Stage() {
+  const vp = useRef<HTMLDivElement>(null), layers = useRef<HTMLDivElement>(null), tip = useRef<HTMLDivElement>(null);
+  useEffect(() => { dom.vp = vp.current; dom.layers = layers.current; dom.tip = tip.current; }, []);
+  const liveOn = useStore(s => s.live.on);
+  const cur = useStore(s => s.cur);
+  return (
+    <div id="vp" ref={vp} className={liveOn ? "live" : ""}>
+      <div className="layers" ref={layers} style={{position: "absolute", inset: 0}} />
+      <StartScreen />
+      <StatusPill />
+      <div className="stagebtns">
+        <button className={"tbtn life" + (liveOn ? " on" : "")} hidden={!cur} title="Turn this picture into a running simulation" onClick={() => bringToLife()}>
+          ⚡<span>{liveOn ? "Exit live" : "Bring it to life"}</span>
+        </button>
+        <button className="tbtn" hidden={!cur} title="Replay narration" onClick={replay}><Icon name="replay" />Replay</button>
+      </div>
+      <Subtitles />
+      <Player />
+      <div id="tip" ref={tip} />
+      <Hint />
+      <KindTag />
+      <LivePanel />
+    </div>
+  );
+}
+
+function Hint() {
+  const hint = useStore(s => s.hint);
+  const hot = !!hint && hint.startsWith("Zoom into");
+  return <div className={"hint" + (hot ? " hot" : "")}>{hint ?? ""}</div>;
+}
+
+/** "diagram · Espresso · ✓ checked" for the level on screen. */
+function KindTag() {
+  const n = useStore(s => (s.cur ? s.nodes[s.cur] : null));
+  if (!n) return null;
+  const v = n.verify;
+  return (
+    <div className="kindtag">
+      {n.picture_kind} · Espresso
+      {v && v !== "pending" && (v.ok ? <> · <span className="ok">✓ checked</span></> : <> · <span className="warn">⚠ check flagged</span></>)}
+    </div>
+  );
+}

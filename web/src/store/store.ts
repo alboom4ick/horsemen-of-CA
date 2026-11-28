@@ -1,0 +1,108 @@
+// Global app state (zustand). React components read it with useStore(selector);
+// the controller and engines read/write it with useStore.getState() / setState().
+import {create} from "zustand";
+import type {Direction, ExperimentOption, LevelNode} from "../lib/types";
+
+export type Msg =
+  | {id: number; t: "user" | "note" | "err" | "whatif"; text: string}
+  | {id: number; t: "typing"}
+  | {id: number; t: "level"; nodeId: string}
+  | {id: number; t: "options"; nodeId: string; items: Direction[]; wider?: boolean}
+  | {id: number; t: "experiments"; items: ExperimentOption[]};
+type NewMsg = Msg extends infer M ? (M extends {id: number} ? Omit<M, "id"> : never) : never;
+
+export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; }
+export interface LiveUi {
+  title: string;
+  explain: string;
+  params: LiveParamUi[];
+  readouts: {id: string; label: string}[];
+  challenge: {goal: string; solved: boolean; solvedIn: number} | null;
+  whatIf: string[];
+  plots: number;
+  tip: string;
+}
+
+export interface AppState {
+  topic: string | null;
+  nodes: Record<string, LevelNode>;
+  order: string[];
+  cur: string | null;
+  busy: boolean;
+  seq: number;
+  started: boolean;             // the start screen is gone
+  voice: boolean;
+  gradium: boolean;
+  model: string;
+  journeyOpen: boolean;
+  messages: Msg[];
+  status: {text: string; t0: number} | null;
+  toast: {text: string; n: number} | null;
+  hint: string | null;          // hover hint over the picture ("Zoom into …")
+  sub: {text: string; n: number} | null;   // current subtitle
+  player: {visible: boolean; playing: boolean; ended: boolean; rate: number; ticks: number[]};
+  live: {on: boolean; loading: boolean; playing: boolean; speed: number; ui: LiveUi | null};
+}
+
+let msgSeq = 0;
+
+export const useStore = create<AppState>(() => ({
+  topic: null, nodes: {}, order: [], cur: null, busy: false, seq: 0, started: false,
+  voice: true, gradium: false, model: "", journeyOpen: true,
+  messages: [], status: null, toast: null, hint: null, sub: null,
+  player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
+  live: {on: false, loading: false, playing: true, speed: 1, ui: null},
+}));
+
+const set = useStore.setState, get = useStore.getState;
+
+/* ---------- chat ---------- */
+export function addMsg(m: NewMsg): number {
+  const id = ++msgSeq;
+  set(s => ({messages: [...s.messages, {...m, id} as Msg]}));
+  return id;
+}
+export function replaceMsg(id: number, m: NewMsg) {
+  set(s => ({messages: s.messages.map(x => (x.id === id ? ({...m, id} as Msg) : x))}));
+}
+export function removeMsg(id: number) { set(s => ({messages: s.messages.filter(x => x.id !== id)})); }
+export const msgUser = (text: string) => addMsg({t: "user", text});
+export const msgNote = (text: string) => addMsg({t: "note", text});
+export const msgErr = (text: string) => addMsg({t: "err", text});
+export const msgTyping = () => addMsg({t: "typing"});
+
+/* ---------- nodes ---------- */
+export function node(id: string | null | undefined): LevelNode | null { return id ? get().nodes[id] ?? null : null; }
+export function patchNode(id: string, patch: Partial<LevelNode>) {
+  set(s => (s.nodes[id] ? {nodes: {...s.nodes, [id]: {...s.nodes[id], ...patch}}} : {}));
+}
+export function addNode(n: LevelNode) { set(s => ({nodes: {...s.nodes, [n.id]: n}, order: [...s.order, n.id]})); }
+export function removeNode(id: string) {
+  set(s => { const nodes = {...s.nodes}; delete nodes[id]; return {nodes, order: s.order.filter(x => x !== id)}; });
+}
+export function setChild(parentId: string, key: string, childId: string | null) {
+  const p = node(parentId); if (!p) return;
+  const children = {...p.children};
+  if (childId) children[key] = childId; else delete children[key];
+  patchNode(parentId, {children});
+}
+export function nextId(): string { const seq = get().seq + 1; set({seq}); return "n" + seq; }
+
+export function chain(n: LevelNode | null): LevelNode[] {
+  const nodes = get().nodes, c: LevelNode[] = [];
+  let x = n; let guard = 0;
+  while (x && guard++ < 200) { c.unshift(x); x = x.parent ? nodes[x.parent] ?? null : null; }
+  return c;
+}
+export function titles(n: LevelNode | null): string[] { return chain(n).map(x => x.title); }
+export function isAncestor(a: string, b: string | null): boolean {
+  const nodes = get().nodes; let n = b ? nodes[b] : null; let guard = 0;
+  while (n && guard++ < 200) { if (n.id === a) return true; n = n.parent ? nodes[n.parent] : null; }
+  return false;
+}
+
+/* ---------- small UI bits ---------- */
+let toastN = 0;
+export function toast(text: string) { set({toast: {text, n: ++toastN}}); }
+export function status(text: string | null) { set({status: text ? {text, t0: Date.now()} : null}); }
+export function hint(text: string | null) { if (get().hint !== text) set({hint: text}); }

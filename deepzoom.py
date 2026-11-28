@@ -1,0 +1,889 @@
+"""DEEP ZOOM — explore any topic by zooming deeper, one picture at a time.
+
+Espresso (F13) draws every level as labelled vector art, Gemini plans the levels and fact-checks
+the pictures, Gradium narrates. Click a label to zoom into it, type "zoom in" for directions,
+or ask any question (each answer is a new picture).
+
+Run:   python3 deepzoom.py        then open the printed http://localhost:... address
+Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY, GRADIUM_API_KEY (optional) — from the environment,
+       from a .env file next to this script, or asked in the terminal.
+Optional: GEMINI_MODEL (default gemini-3.8-flash), GRADIUM_VOICE_ID, PORT (default 8020).
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HERE = Path(__file__).resolve().parent
+CACHE = HERE / "deepzoom_cache"
+ESPRESSO_URL = os.environ.get("ESPRESSO_API_URL",
+                              "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1/chat/completions")
+GEMINI_BASE = os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta")
+GRADIUM_URL = os.environ.get("GRADIUM_TTS_URL", "https://api.gradium.ai/api/speech/tts")
+KEYS = {}
+
+# ----------------------------------------------------------------------------------------------
+# Prompts
+# ----------------------------------------------------------------------------------------------
+SYSTEM_LEVEL = """You are the engine of DEEP ZOOM, an educational explorer for school students, university students and teachers.
+The learner starts from a topic and keeps zooming deeper into it, one picture at a time. Every level is ONE picture drawn by the
+Espresso vector model (it returns labelled vector art: drawings, textbook diagrams, charts/timelines, maps), plus a short spoken narration.
+
+Return ONLY a JSON object:
+{"title": "2-5 words naming what this level shows",
+ "narration": "the spoken text",
+ "picture_kind": "drawing" | "diagram" | "chart" | "map",
+ "picture_prompt": "the exact request for Espresso",
+ "zoom_targets": ["4-7 parts or aspects that will be labelled in the picture and are worth zooming into next"],
+ "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}]}
+
+Content rules:
+- Accuracy first. Only well-established facts that a textbook or encyclopedia would state. No myths, no invented numbers. If unsure, leave it out.
+- Narration: 45-80 words, shown as subtitles while it is spoken: short sentences (max 14 words each), warm storyteller voice
+  speaking to the learner as "you", 1-2 surprising but true facts, end by inviting them to zoom into one of the labelled parts.
+  Plain text, no markdown, no lists, no emojis.
+- directions: EXACTLY 3 ways to go deeper from THIS level. They are fixed for this level and shown every time the learner asks to
+  zoom in, so make them the 3 best: clearly different angles (structure inside, how it works, history, numbers, where in the world,
+  an even smaller scale), each deeper than this level, different picture kinds when that makes sense.
+- Every level goes one step deeper or into a new angle compared with the path so far. Never repeat a previous level.
+- Depth has no fixed end: finer scales (object -> part -> tissue -> cell -> molecule -> atom) or deeper context (mechanism, history, data, geography).
+
+Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing, so put everything into the prompt):
+- Begin with the kind of picture: "a labelled diagram of ...", "cross-section of ..., labelled", "a <thing>, side view",
+  "timeline of ...: <event> <year>, ...", "bar chart of ...: <name> <value>, ...", "flowchart of ...", "map of ... with ... marked".
+- Say exactly what to show: subject, view (side view, cross-section, close-up, cutaway), and name every part to label;
+  these labels must be the zoom_targets.
+- Charts and timelines must contain every data value explicitly. Maps name the place and what to mark or highlight.
+- English, at most 500 characters, no style or colour instructions unless they matter scientifically.
+- Choose: "drawing" for a first look at a real object or creature, "diagram" for structure/anatomy/mechanisms,
+  "chart" for numbers, timelines and processes, "map" for places, routes and geography."""
+
+SYSTEM_OPTIONS = """You suggest where to go next in DEEP ZOOM, an educational explorer where every level is one labelled picture.
+Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing"|"diagram"|"chart"|"map"}]}
+with exactly 3 options. They must fit this topic and the current depth, go deeper than the current level, take clearly different
+angles (for example structure inside, how it works, history, numbers, where in the world, an even smaller scale), and use
+different picture kinds when that makes sense. Only angles that can be explained with well-established facts."""
+
+SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
+picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
+impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
+Return ONLY JSON: {"ok": true|false, "issues": ["max 3 issues, each max 20 words; empty list if ok"]}"""
+
+ACTIONS = {
+    "start": 'Create the first level: an inviting overview picture of "{value}" with its main parts labelled.',
+    "part": 'The learner clicked the label "{value}" in the current picture. Zoom into "{value}": show it in more detail, one level deeper.',
+    "option": 'The learner chose this direction: "{value}". Create that level.',
+    "question": ('The learner asked: "{value}". Start the narration with an accurate, direct answer, then continue the story. '
+                 "The picture must show the answer."),
+}
+
+
+# ----------------------------------------------------------------------------------------------
+# API clients
+# ----------------------------------------------------------------------------------------------
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def post(url, body, headers, timeout):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read(), r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors="replace")
+        try:
+            msg = json.loads(raw)["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            msg = raw[:300]
+        raise ApiError(e.code, msg)
+    except Exception as e:  # timeout, DNS, connection
+        raise ApiError(504, str(e))
+
+
+def gemini(system, parts):
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    body = {"systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json"}}
+    raw, _ = post(f"{GEMINI_BASE}/models/{model}:generateContent", body, {"x-goog-api-key": KEYS["gemini"]}, 120)
+    data = json.loads(raw)
+    try:
+        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
+    except (KeyError, IndexError):
+        raise ApiError(502, f"Gemini returned no answer: {str(data)[:200]}")
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise ApiError(502, f"Gemini did not return JSON: {text[:200]}")
+
+
+def espresso(prompt):
+    """Returns (svg, cached). Cached on disk so repeated demo paths are instant."""
+    f = CACHE / (hashlib.sha1(prompt.encode()).hexdigest()[:20] + ".svg")
+    if f.exists():
+        return f.read_text(encoding="utf-8"), True
+    body = {"model": "espresso", "messages": [{"role": "user", "content": prompt}], "labels": True}
+    for attempt in range(3):
+        try:
+            raw, _ = post(ESPRESSO_URL, body, {"Authorization": f"Bearer {KEYS['espresso']}"}, 300)
+            break
+        except ApiError as e:
+            if e.status in (429, 502, 504) and attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+    svg = json.loads(raw)["choices"][0]["message"]["content"] or ""
+    f.write_text(svg, encoding="utf-8")
+    return svg, False
+
+
+def path_text(path):
+    return " > ".join(path) if path else "(nothing yet)"
+
+
+# ----------------------------------------------------------------------------------------------
+# HTTP handlers
+# ----------------------------------------------------------------------------------------------
+def api_level(req):
+    action = req.get("action") or {}
+    kind = action.get("type", "start")
+    value = str(action.get("value", "")).strip()[:300]
+    user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value)}")
+    lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
+    for k in ("title", "narration", "picture_prompt"):
+        if not lvl.get(k):
+            raise ApiError(502, f"Gemini answer is missing '{k}'")
+    lvl["picture_kind"] = lvl.get("picture_kind") if lvl.get("picture_kind") in ("drawing", "diagram", "chart", "map") else "diagram"
+    lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:8]
+    lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
+    return lvl
+
+
+def api_options(req):
+    user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+            f"CURRENT LEVEL: {(req.get('path') or ['?'])[-1]}")
+    opts = gemini(SYSTEM_OPTIONS, [{"text": user}]).get("options") or []
+    return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:3]}
+
+
+def api_draw(req):
+    prompt = str(req.get("prompt", "")).strip()[:2000]
+    t0 = time.time()
+    try:
+        svg, cached = espresso(prompt)
+        used = prompt
+    except ApiError as e:
+        if e.status != 422 or not req.get("title"):
+            raise
+        used = f"a labelled diagram of {req['title']}"  # Espresso could not draw the words: try a plain diagram
+        svg, cached = espresso(used)
+    return {"svg": svg, "cached": cached, "seconds": round(time.time() - t0, 1), "prompt_used": used}
+
+
+def api_verify(req):
+    png = str(req.get("png", "")).split(",")[-1]
+    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\n"
+            f"MEANT TO SHOW: {req.get('prompt', '')}\nNARRATION: {req.get('narration', '')}")
+    res = gemini(SYSTEM_VERIFY, [{"text": user}, {"inlineData": {"mimeType": "image/png", "data": png}}])
+    return {"ok": bool(res.get("ok", True)), "issues": [str(i) for i in (res.get("issues") or [])][:3]}
+
+
+def api_tts(req):
+    if not KEYS.get("gradium"):
+        raise ApiError(501, "No Gradium key")
+    body = {"text": str(req.get("text", ""))[:2000], "output_format": "wav", "only_audio": True,
+            "voice_id": os.environ.get("GRADIUM_VOICE_ID", "YTpq7expH9539ERJ")}
+    audio, ctype = post(GRADIUM_URL, body, {"x-api-key": KEYS["gradium"]}, 60)
+    return audio, ctype or "audio/wav"
+
+
+ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status, body, ctype="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/":
+            return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+        if path == "/api/config":
+            return self._send(200, {"gradium": bool(KEYS.get("gradium")),
+                                    "model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")})
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "Body must be JSON"})
+        t0 = time.time()
+        try:
+            if path == "/api/tts":
+                audio, ctype = api_tts(req)
+                return self._send(200, audio, ctype)
+            fn = ROUTES.get(path)
+            if not fn:
+                return self._send(404, {"error": "not found"})
+            res = fn(req)
+            print(f"200 {path:<12} {time.time() - t0:5.1f}s  {str(req.get('action') or req.get('title') or '')[:60]}")
+            self._send(200, res)
+        except ApiError as e:
+            print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
+            self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
+        except Exception as e:  # keep the server alive on anything unexpected
+            print(f"500 {path:<12} {e!r}")
+            self._send(500, {"error": repr(e)})
+
+    def log_message(self, *args):
+        pass
+
+
+# ----------------------------------------------------------------------------------------------
+# Page
+# ----------------------------------------------------------------------------------------------
+PAGE = r"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deep Zoom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#FAF9F5;--side:#F3F1EA;--panel:#FFFFFF;--text:#141413;--muted:#73726C;--faint:#A3A199;
+  --border:#E6E3D9;--hover:#EAE7DD;--bubble:#F0EEE6;--accent:#D97757;--accent-2:#C6613F;
+  --danger:#B5432F;--ok:#4F7F45;--canvas:#FFFFFF;
+  --shadow:0 1px 2px rgba(20,20,19,.04),0 6px 24px rgba(20,20,19,.06);
+  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;background:var(--bg);color:var(--text);font:14.5px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- stage ---------- */
+.stage{flex:1;display:flex;flex-direction:column;min-width:0}
+.top{height:56px;flex:none;display:flex;align-items:center;gap:14px;padding:0 20px}
+.brand{display:flex;align-items:center;gap:9px;font:500 18px var(--serif);letter-spacing:-.01em;white-space:nowrap}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--accent);display:grid;place-items:center;color:#fff}
+.logo svg{width:17px;height:17px;stroke-width:2.2}
+.crumbs{display:flex;align-items:center;gap:2px;overflow:hidden;min-width:0;color:var(--muted)}
+.crumbs button{border:0;background:transparent;padding:4px 8px;border-radius:7px;white-space:nowrap;color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.crumbs button:hover{background:var(--hover);color:var(--text)}
+.crumbs button.cur{color:var(--text);font-weight:500}
+.crumbs .sep{color:var(--faint)}
+.top .sp{flex:1}
+.tbtn{display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
+.tbtn:hover{color:var(--text);border-color:var(--faint)}
+.tbtn:disabled{opacity:.4;cursor:default}
+.tbtn.on{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+
+#vp{position:relative;flex:1;margin:0 20px 20px;border:1px solid var(--border);border-radius:18px;background:var(--canvas);overflow:hidden;box-shadow:var(--shadow)}
+.layer{position:absolute;inset:0;padding:34px 34px 46px;display:flex;align-items:center;justify-content:center;will-change:transform,opacity,filter}
+.layer svg{width:100%;height:100%;display:block}
+.layer:not(.current){pointer-events:none}
+.zt{cursor:pointer;transition:fill .15s}
+.zt:hover{fill:var(--accent-2)!important;text-decoration:underline}
+.layer.pulse .zt{animation:pulse 1.4s ease 2}
+@keyframes pulse{50%{fill:var(--accent)}}
+
+.hint{position:absolute;left:16px;bottom:12px;font-size:12.5px;color:var(--faint);pointer-events:none;transition:color .2s}
+.hint.hot{color:var(--accent-2);font-weight:500}
+.kindtag{position:absolute;right:14px;bottom:10px;font:11.5px var(--mono);color:var(--faint);border:1px solid var(--border);border-radius:6px;padding:1px 7px;background:var(--canvas)}
+#status{position:absolute;left:50%;top:16px;transform:translate(-50%,-8px);display:flex;align-items:center;gap:9px;padding:8px 14px 8px 12px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;opacity:0;transition:.25s;pointer-events:none;box-shadow:var(--shadow);z-index:5}
+#status.show{opacity:1;transform:translate(-50%,0)}
+#status .g{color:var(--accent);width:14px;text-align:center;font-size:15px}
+#status .t{font:12px var(--mono);opacity:.6}
+
+/* start screen */
+#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:radial-gradient(1200px 500px at 50% 110%,color-mix(in srgb,var(--accent) 10%,transparent),transparent 70%);transition:opacity .5s,transform .6s;z-index:4}
+#start.gone{opacity:0;transform:scale(1.6);pointer-events:none}
+#start h1{font:400 44px/1.1 var(--serif);letter-spacing:-.02em;margin:0 0 10px}
+#start h1 .spark{color:var(--accent)}
+#start p{color:var(--muted);margin:0 0 26px;max-width:520px}
+.bigin{display:flex;gap:8px;width:min(560px,100%);background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:8px 8px 8px 18px;box-shadow:var(--shadow)}
+.bigin:focus-within{border-color:var(--faint)}
+.bigin input{flex:1;border:0;outline:0;background:transparent;font-size:17px}
+.go{border:0;background:var(--accent);color:#fff;border-radius:10px;padding:0 18px;font-weight:500;display:flex;align-items:center;gap:6px}
+.go:hover{background:var(--accent-2)}
+.examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px;max-width:620px}
+.chip{border:1px solid var(--border);background:var(--panel);border-radius:999px;padding:6px 13px;font-size:13px;color:var(--muted)}
+.chip:hover{color:var(--text);border-color:var(--faint)}
+
+/* ---------- chat ---------- */
+aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.chead{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 18px;border-bottom:1px solid var(--border);font-weight:500}
+.chead small{color:var(--faint);font-weight:400;font-size:12px}
+.chead .sp{flex:1}
+#msgs{flex:1;overflow:auto;padding:16px 16px 8px;display:flex;flex-direction:column;gap:12px}
+.m-user{align-self:flex-end;background:var(--bubble);padding:8px 13px;border-radius:15px;max-width:85%;white-space:pre-wrap;word-break:break-word}
+.m-note{align-self:center;color:var(--faint);font-size:12.5px;text-align:center}
+.m-err{background:color-mix(in srgb,var(--danger) 7%,var(--panel));border:1px solid color-mix(in srgb,var(--danger) 30%,var(--border));color:var(--danger);border-radius:12px;padding:10px 12px;font-size:13px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
+.card .h{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin-bottom:4px}
+.card .h .k{color:var(--accent-2)}
+.card h3{margin:0 0 6px;font:500 18px/1.25 var(--serif);letter-spacing:-.01em}
+.card .n{color:var(--text);font-size:14px;line-height:1.55}
+.card .f{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.mini{display:flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--muted);font-size:12.5px;padding:3px 7px;border-radius:7px}
+.mini:hover{background:var(--hover);color:var(--text)}
+.badge{font-size:12px;display:flex;align-items:center;gap:5px;color:var(--faint)}
+.badge.ok{color:var(--ok)}.badge.warn{color:#A0601C}
+.issues{margin:6px 0 0;padding-left:18px;color:#A0601C;font-size:12.5px}
+.targets{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.targets button{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:3px 10px;font-size:12.5px;color:var(--muted)}
+.targets button:hover{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.opts{display:flex;flex-direction:column;gap:8px}
+.opt{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid var(--border);background:var(--panel);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow)}
+.opt:hover{border-color:var(--accent)}
+.opt .ic{color:var(--accent-2);margin-top:2px}
+.opt b{display:block;font-weight:500}
+.opt span{color:var(--muted);font-size:13px}
+.typing{display:inline-flex;gap:4px}.typing i{width:6px;height:6px;border-radius:50%;background:var(--faint);animation:bl 1s infinite}.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes bl{50%{opacity:.25}}
+
+.composer{flex:none;margin:8px 14px 14px;background:var(--panel);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);padding:8px 8px 8px 14px;display:flex;align-items:center;gap:6px}
+.composer:focus-within{border-color:var(--faint)}
+.composer input{flex:1;border:0;outline:0;background:transparent;font-size:14.5px;min-width:0}
+.ib{width:34px;height:34px;border-radius:10px;border:0;display:grid;place-items:center;background:transparent;color:var(--muted)}
+.ib:hover{background:var(--hover);color:var(--text)}
+.ib.send{background:var(--accent);color:#fff}.ib.send:hover{background:var(--accent-2)}
+.ib.rec{background:var(--danger);color:#fff;animation:bl 1.2s infinite}
+.qhelp{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px}
+.qhelp button{border:1px dashed var(--border);background:transparent;border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted)}
+.qhelp button:hover{color:var(--text);border-color:var(--faint)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);background:var(--text);color:var(--bg);padding:7px 14px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1;transform:translateX(-50%)}
+/* subtitles */
+#subs{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
+#subs.off{opacity:0}
+#subs span{display:inline;background:rgba(20,20,19,.82);color:#fff;font:500 19px/1.55 var(--sans);padding:4px 12px;border-radius:8px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+#subs span b{color:#F3B79F;font-weight:500}
+.stagebtns{position:absolute;right:14px;top:14px;display:flex;gap:6px;z-index:3}
+.stagebtns .tbtn{background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(6px)}
+.kindtag .ok{color:var(--ok)}.kindtag .warn{color:#A0601C}
+/* chat tabs + compact level rows */
+.tabs{display:flex;background:var(--hover);border-radius:9px;padding:3px;gap:2px}
+.tabs button{border:0;background:transparent;padding:4px 12px;border-radius:7px;font-size:13px;color:var(--muted)}
+.tabs button.on{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.lvl{display:flex;flex-direction:column;gap:4px;align-self:stretch;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:9px 12px;cursor:pointer;text-align:left}
+.lvl:hover{border-color:var(--faint)}
+.lvl .r{display:flex;align-items:center;gap:8px}
+.lvl .r .k{color:var(--accent-2)}
+.lvl .r b{font:500 15px var(--serif);flex:1}
+.lvl .r small{color:var(--faint);font-size:12px}
+.opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
+/* journey tree */
+#tree{flex:1;overflow:auto;padding:14px 12px}
+#tree ul{list-style:none;margin:0;padding-left:16px;border-left:1px solid var(--border);margin-left:10px}
+#tree>ul{padding-left:0;border:0;margin-left:0}
+#tree li{margin:2px 0}
+#tree .tn{display:flex;align-items:center;gap:7px;width:100%;border:0;background:transparent;padding:5px 8px;border-radius:8px;text-align:left;color:var(--muted)}
+#tree .tn:hover{background:var(--hover);color:var(--text)}
+#tree .tn.onpath{color:var(--text)}
+#tree .tn.cur{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent-2);font-weight:500}
+#tree .tn .via{font:11px var(--mono);color:var(--faint);margin-left:auto}
+#tree .empty{color:var(--faint);text-align:center;margin-top:30px;font-size:13px}
+@media (max-width:900px){aside{width:330px}}
+</style></head>
+<body>
+<section class="stage">
+  <div class="top">
+    <div class="brand"><div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6"/></svg></div>Deep Zoom</div>
+    <nav class="crumbs" id="crumbs"></nav>
+    <span class="sp"></span>
+    <button class="tbtn" id="back" disabled title="Zoom out to the previous level"><svg class="i" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M7.5 10.5h6"/></svg>Zoom out</button>
+    <button class="tbtn on" id="sound" title="Narration on/off"><svg class="i" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span>Voice</span></button>
+    <button class="tbtn" id="restart" title="New topic"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New topic</button>
+  </div>
+  <div id="vp">
+    <div id="start">
+      <h1><span class="spark">✻</span> What do you want to explore?</h1>
+      <p>Pick any topic. Click a label to zoom deeper, type “zoom in” for new directions, or ask anything — every answer becomes a new picture.</p>
+      <form class="bigin" id="startform"><input id="topic" placeholder="e.g. a volcano, the human eye, a smartphone…" autocomplete="off"><button class="go">Explore <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></form>
+      <div class="examples" id="examples"></div>
+    </div>
+    <div id="status"><span class="g">·</span><span class="s"></span><span class="t"></span></div>
+    <div class="stagebtns"><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
+    <div id="subs" class="off"><span></span></div>
+    <div class="hint" id="hint"></div>
+    <div class="kindtag" id="kindtag" hidden></div>
+  </div>
+</section>
+
+<aside>
+  <div class="chead"><div class="tabs"><button class="on" data-tab="msgs">Chat</button><button data-tab="tree">Journey</button></div><span class="sp"></span><small id="model"></small></div>
+  <div id="msgs"></div>
+  <div id="tree" hidden></div>
+  <div class="qhelp" id="qhelp"><button data-q="zoom in">zoom in</button><button data-q="zoom out">zoom out</button><button data-q="Why is this important?">why is this important?</button></div>
+  <form class="composer" id="chatform">
+    <input id="ta" placeholder="Ask anything, or type “zoom in”…" autocomplete="off">
+    <button type="button" class="ib" id="mic" title="Speak"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="ib send" title="Send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </form>
+</aside>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const EXAMPLES = ["a volcano", "the human eye", "a smartphone", "a honeybee", "the Roman Colosseum", "a black hole", "a tree", "the Moon"];
+const GLYPHS = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const ICON = {
+  drawing: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  diagram: '<circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="9"/><path d="M12 3v6.5M21 12h-6.5"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  map: '<path d="m9 4-6 2v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  check: '<path d="m5 12 5 5L20 7"/>',
+  warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
+};
+const VIA = {start: "", part: "label", option: "zoom in", question: "question"};
+const icon = (n, c = "i") => `<svg class="${c}" viewBox="0 0 24 24">${ICON[n] || ICON.diagram}</svg>`;
+
+const S = {topic: null, nodes: {}, order: [], cur: null, busy: false, voice: true, gradium: false, seq: 0, rec: null};
+
+/* ---------- helpers ---------- */
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+async function api(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({error: r.statusText}));
+  if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+  return d;
+}
+function chain(node) { const c = []; while (node) { c.unshift(node); node = S.nodes[node.parent]; } return c; }
+function titles(node) { return chain(node).map(n => n.title); }
+function isAncestor(a, b) { let n = S.nodes[b]; while (n) { if (n.id === a) return true; n = S.nodes[n.parent]; } return false; }
+function scopeIds(s, p) {
+  const ids = new Set([...s.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]));
+  if (!ids.size) return s;
+  return s.replace(/\sid="([^"]+)"/g, (m, id) => ` id="${p}${id}"`)
+          .replace(/url\(\s*['"]?#([^)'"]+)['"]?\s*\)/g, (m, id) => ids.has(id) ? `url(#${p}${id})` : m)
+          .replace(/href="#([^"]+)"/g, (m, id) => ids.has(id) ? `href="#${p}${id}"` : m);
+}
+let statusTimer = null;
+function status(text) {
+  const st = $("status"); clearInterval(statusTimer);
+  if (!text) { st.classList.remove("show"); return; }
+  st.querySelector(".s").textContent = text; st.classList.add("show");
+  const t0 = Date.now(); let i = 0;
+  statusTimer = setInterval(() => { st.querySelector(".g").textContent = GLYPHS[i++ % GLYPHS.length];
+    st.querySelector(".t").textContent = Math.floor((Date.now() - t0) / 1000) + "s"; }, 120);
+}
+function hint(text) { const h = $("hint"); h.textContent = text || (S.cur ? "Click any label to zoom in · type “zoom in” for directions · ask anything" : ""); h.classList.toggle("hot", !!text); }
+
+/* ---------- chat ---------- */
+const msgs = $("msgs");
+function push(node) { msgs.appendChild(node); msgs.scrollTop = msgs.scrollHeight; return node; }
+function msgUser(t) { const m = el("div", "m-user"); m.textContent = t; push(m); }
+function msgNote(t) { const m = el("div", "m-note"); m.textContent = t; push(m); }
+function msgErr(t) { const m = el("div", "m-err"); m.textContent = t; push(m); }
+function msgTyping() { return push(el("div", "card", '<span class="typing"><i></i><i></i><i></i></span>')); }
+// The story itself is told in subtitles; the chat keeps a compact, clickable row per level.
+function msgLevel(node, holder) {
+  const row = el("button", "lvl", `<div class="r"><span class="k">${icon(node.picture_kind)}</span><b></b><small>level ${chain(node).length}</small></div><span class="badge vb"></span>`);
+  row.querySelector("b").textContent = node.title;
+  row.onclick = () => { if (node.id !== S.cur && node.svg) navigate(node.id); };
+  if (holder) holder.replaceWith(row); else push(row);
+  node._rows = (node._rows || []).concat(row);
+  setVerify(node); msgs.scrollTop = msgs.scrollHeight;
+}
+function setVerify(node) {
+  const v = node.verify;
+  (node._rows || []).forEach(row => {
+    const b = row.querySelector(".vb");
+    if (v === "pending") { b.className = "badge vb"; b.textContent = "Fact-checking picture…"; }
+    else if (!v) { b.textContent = ""; }
+    else if (v.ok) { b.className = "badge vb ok"; b.innerHTML = icon("check") + "Picture fact-checked by Gemini"; }
+    else {
+      b.className = "badge vb warn"; b.innerHTML = icon("warn") + "Gemini flagged possible issues";
+      if (!row.querySelector(".issues")) { const u = el("ul", "issues"); v.issues.forEach(i => { const li = el("li"); li.textContent = i; u.appendChild(li); }); row.appendChild(u); }
+    }
+  });
+  if (node.id === S.cur) kindTag(node);
+}
+function kindTag(node) {
+  const kt = $("kindtag"); kt.hidden = false;
+  const v = node.verify;
+  const mark = v && v !== "pending" ? (v.ok ? ' · <span class="ok">✓ checked</span>' : ' · <span class="warn">⚠ check flagged</span>') : "";
+  kt.innerHTML = `${node.picture_kind} · Espresso${mark}`;
+}
+
+/* ---------- journey tree ---------- */
+function renderTree() {
+  const t = $("tree"); t.innerHTML = "";
+  const roots = S.order.map(id => S.nodes[id]).filter(n => !n.parent);
+  if (!roots.length) { t.innerHTML = '<div class="empty">Your journey will grow here.<br>Every level you visit becomes a branch.</div>'; return; }
+  const path = new Set(chain(S.nodes[S.cur]).map(n => n.id));
+  const build = parentId => {
+    const ul = el("ul");
+    S.order.map(id => S.nodes[id]).filter(n => n.parent === parentId).forEach(n => {
+      const li = el("li");
+      const b = el("button", "tn" + (n.id === S.cur ? " cur" : path.has(n.id) ? " onpath" : ""), icon(n.picture_kind));
+      b.appendChild(document.createTextNode(n.title));
+      if (VIA[n.via]) b.appendChild(el("span", "via", VIA[n.via]));
+      b.onclick = () => { if (n.id !== S.cur && n.svg) navigate(n.id); };
+      li.appendChild(b);
+      if (S.order.some(id => S.nodes[id].parent === n.id)) li.appendChild(build(n.id));
+      ul.appendChild(li);
+    });
+    return ul;
+  };
+  t.appendChild(build(null));
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("msgs").hidden = b.dataset.tab !== "msgs"; $("tree").hidden = b.dataset.tab !== "tree";
+  if (b.dataset.tab === "tree") renderTree();
+});
+
+/* ---------- stage: layers & zoom ---------- */
+const vp = $("vp");
+function currentLayer() { return vp.querySelector(".layer.current"); }
+function makeLayer(node) {
+  const L = el("div", "layer", scopeIds(node.svg, "z" + node.id + "_"));
+  const svg = L.querySelector("svg");
+  if (svg) {
+    if (!svg.getAttribute("viewBox")) { const w = parseFloat(svg.getAttribute("width")) || 800, h = parseFloat(svg.getAttribute("height")) || 600; svg.setAttribute("viewBox", `0 0 ${w} ${h}`); }
+    svg.removeAttribute("width"); svg.removeAttribute("height");
+    svg.querySelectorAll("text").forEach(t => {
+      const label = t.textContent.replace(/\s+/g, " ").trim();
+      if (!label || label.length > 60 || /^[\d\s.,:%°′″'"+\-−–—/()$€£×x]+$/i.test(label)) return;  // skip numbers & axis ticks
+      t.classList.add("zt");
+      t.addEventListener("click", e => { e.stopPropagation(); clickPart(label, t.getBoundingClientRect()); });
+      t.addEventListener("mouseenter", () => hint(`Zoom into “${label}”`));
+      t.addEventListener("mouseleave", () => hint(null));
+    });
+  }
+  return L;
+}
+// Push the current picture toward the clicked point while the next level is being made: feels like flying in.
+function holdZoom(rect) {
+  const L = currentLayer(); if (!L) return;
+  const vr = vp.getBoundingClientRect();
+  const cx = rect ? rect.left + rect.width / 2 - vr.left : vr.width / 2;
+  const cy = rect ? rect.top + rect.height / 2 - vr.top : vr.height / 2;
+  const tx = vr.width / 2 - cx, ty = vr.height / 2 - cy;
+  L.style.transformOrigin = `${cx}px ${cy}px`;
+  L.style.transition = "transform 1.4s cubic-bezier(.6,0,.25,1), filter 1.4s, opacity 1.4s";
+  L.style.transform = `translate(${tx}px,${ty}px) scale(${rect ? 2.4 : 1.6})`;
+  L.style.filter = "blur(1px)"; L.style.opacity = ".6";
+  L._drift = setTimeout(() => {  // then keep drifting in slowly while Espresso draws
+    L.style.transition = "transform 40s linear, opacity 40s, filter 40s";
+    L.style.transform = `translate(${tx}px,${ty}px) scale(${rect ? 4.5 : 3})`; L.style.opacity = ".25"; L.style.filter = "blur(3px)";
+  }, 1400);
+}
+function releaseZoom() {
+  const L = currentLayer(); if (!L) return; clearTimeout(L._drift);
+  L.style.transition = "transform .8s ease, filter .8s, opacity .8s"; L.style.transform = "none"; L.style.filter = "none"; L.style.opacity = "1";
+}
+function reveal(node, dir) {
+  const old = currentLayer(); if (old) clearTimeout(old._drift);
+  const L = makeLayer(node); L.classList.add("current");
+  L.style.transition = "none"; L.style.opacity = "0";
+  L.style.transform = dir === "out" ? "scale(2.4)" : "scale(.35)";
+  vp.appendChild(L); L.getBoundingClientRect();
+  L.style.transition = "transform 1.2s cubic-bezier(.16,.8,.24,1), opacity .9s ease";
+  L.style.transform = "none"; L.style.opacity = "1";
+  if (old) {
+    old.classList.remove("current");
+    old.style.transition = "transform 1.1s cubic-bezier(.5,0,.75,.3), opacity .8s, filter .8s";
+    old.style.transform = (old.style.transform && old.style.transform !== "none" ? old.style.transform : "") + (dir === "out" ? " scale(.3)" : " scale(2.5)");
+    old.style.opacity = "0"; old.style.filter = "blur(4px)";
+    setTimeout(() => old.remove(), 1300);
+  }
+  setTimeout(() => { L.classList.add("pulse"); setTimeout(() => L.classList.remove("pulse"), 3000); }, 1200);
+  S.cur = node.id; crumbs(); hint(null); kindTag(node); renderTree();
+  $("replay").hidden = false;
+}
+function crumbs() {
+  const c = $("crumbs"); c.innerHTML = "";
+  chain(S.nodes[S.cur]).forEach((n, i, all) => {
+    if (i) c.appendChild(el("span", "sep", "›"));
+    const b = el("button", i === all.length - 1 ? "cur" : ""); b.textContent = n.title; b.title = n.title;
+    b.onclick = () => { if (n.id !== S.cur) navigate(n.id); };
+    c.appendChild(b);
+  });
+  $("back").disabled = !S.nodes[S.cur]?.parent;
+}
+// Jump to any level we already have: zooms out if it is above us, in otherwise.
+function navigate(id) {
+  if (S.busy) return toast("Still drawing…");
+  const n = S.nodes[id]; if (!n?.svg) return;
+  const dir = isAncestor(id, S.cur) ? "out" : "in";
+  msgNote((dir === "out" ? "Zoomed out to " : "Back to ") + n.title);
+  reveal(n, dir); narrate(n.narration);
+}
+
+/* ---------- the core: go one level ---------- */
+async function go(action, rect) {
+  if (S.busy) return toast("Still drawing the last picture…");
+  const parent = S.nodes[S.cur] || null;
+  const ckey = action.type + ":" + action.value.toLowerCase();
+  if (parent?.children[ckey]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
+  S.busy = true; stopSpeak();
+  if (parent) holdZoom(rect);
+  status(action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
+  const typing = msgTyping();
+  try {
+    const lvl = await api("/api/level", {topic: S.topic, path: titles(parent), action});
+    const node = Object.assign({id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: action.type}, lvl);
+    S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+    msgLevel(node, typing);
+    narrate(node.narration);            // the story starts while Espresso is still drawing
+    status(`Espresso is drawing “${node.title}”…`);
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
+    node.svg = d.svg;
+    $("start").classList.add("gone");
+    reveal(node, "in");
+    verify(node);
+  } catch (e) {
+    typing.remove(); msgErr("Something went wrong: " + e.message); releaseZoom(); stopSpeak();
+  } finally { S.busy = false; status(null); }
+}
+function clickPart(label, rect) { msgUser("🔍 " + label); go({type: "part", value: label}, rect); }
+
+// "zoom in": every level has exactly 3 fixed directions, made once together with the level.
+async function askOptions() {
+  const node = S.nodes[S.cur];
+  if (!node) return toast("Pick a topic first");
+  if (S.busy) return toast("Still drawing…");
+  if (!node.directions?.length) {   // older answer without directions: ask once, then keep them
+    const typing = msgTyping();
+    try { node.directions = (await api("/api/options", {topic: S.topic, path: titles(node)})).options; }
+    catch (e) { typing.remove(); return msgErr("Could not get directions: " + e.message); }
+    typing.remove();
+  }
+  const box = push(el("div", "opts"));
+  node.directions.forEach(o => {
+    const value = o.title + (o.teaser ? " — " + o.teaser : "");
+    const seen = !!node.children["option:" + value.toLowerCase()];
+    const b = el("button", "opt" + (seen ? " seen" : ""), `<span class="ic">${icon(o.kind)}</span><div><b></b><span></span></div>`);
+    b.querySelector("b").textContent = o.title; b.querySelector("span:last-child").textContent = o.teaser || "";
+    b.onclick = () => { if (S.cur !== node.id) return toast("These directions belong to " + node.title); msgUser("→ " + o.title); go({type: "option", value}); };
+    box.appendChild(b);
+  });
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+/* Gemini looks at the finished picture and checks it for factual errors (Espresso can be quietly wrong). */
+async function verify(node) {
+  node.verify = "pending"; setVerify(node);
+  try {
+    const png = await toPng(node.svg);
+    node.verify = await api("/api/verify", {png, topic: S.topic, title: node.title, prompt: node.picture_prompt, narration: node.narration});
+  } catch (e) { node.verify = null; }
+  setVerify(node);
+}
+function toPng(svg) {
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml"}));
+    img.onload = () => {
+      const k = 1024 / Math.max(img.naturalWidth || 1024, img.naturalHeight || 1024);
+      const c = document.createElement("canvas"); c.width = Math.round((img.naturalWidth || 1024) * k); c.height = Math.round((img.naturalHeight || 1024) * k);
+      const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL("image/png"));
+    };
+    img.onerror = bad; img.src = url;
+  });
+}
+
+/* ---------- narrator: voice + subtitles ---------- */
+// Subtitles are cut into short chunks and follow the voice: Gradium audio time, browser word boundaries, or reading pace.
+let audio = null, speakId = 0, subTick = null;
+function chunks(text) {
+  const out = [];
+  text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/).forEach(sent => {
+    const w = sent.split(" ");
+    if (w.length <= 14) return out.push(sent);
+    const parts = sent.split(/(?<=[,;:—])\s+/); let cur = "";
+    parts.forEach(p => { if ((cur + " " + p).trim().split(" ").length > 14 && cur) { out.push(cur.trim()); cur = p; } else cur = (cur + " " + p).trim(); });
+    if (cur) out.push(cur.trim());
+  });
+  return out.flatMap(c => { const w = c.split(" "); const r = []; for (let i = 0; i < w.length; i += 16) r.push(w.slice(i, i + 16).join(" ")); return r; });
+}
+function showSub(text) {
+  const box = $("subs"), span = box.querySelector("span");
+  if (!text) { box.classList.add("off"); return; }
+  span.textContent = text; box.classList.remove("off");
+}
+function stopSpeak() {
+  speakId++; clearInterval(subTick); showSub(null);
+  if (audio) { audio.pause(); audio = null; }
+  try { speechSynthesis.cancel(); } catch {}
+}
+async function narrate(text) {
+  stopSpeak(); if (!text) return;
+  const my = speakId, parts = chunks(text), starts = [];
+  let acc = 0; parts.forEach(p => { starts.push(acc); acc += p.length + 1; });
+  const total = acc, idxAt = pos => { let i = 0; while (i + 1 < starts.length && starts[i + 1] <= pos) i++; return i; };
+  let pos = 0, last = -1, done = false, clock = null;
+  const finish = () => { done = true; };
+  subTick = setInterval(() => {
+    if (my !== speakId) return clearInterval(subTick);
+    if (clock) pos = clock() * total;
+    const i = idxAt(pos); if (i !== last) { last = i; showSub(parts[i]); }
+    if (done || (clock && clock() >= 1)) { clearInterval(subTick); setTimeout(() => { if (my === speakId) showSub(null); }, 1800); }
+  }, 80);
+  showSub(parts[0]);
+  const reading = () => { const t0 = Date.now(), ms = Math.max(3000, text.split(" ").length / 2.6 * 1000); clock = () => (Date.now() - t0) / ms; };
+  if (!S.voice) return reading();
+  if (S.gradium) {
+    try {
+      const r = await fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      if (my !== speakId) return;
+      if (r.ok) {
+        audio = new Audio(URL.createObjectURL(await r.blob())); const a = audio;
+        a.onended = finish;
+        await a.play();
+        clock = () => (a.duration && isFinite(a.duration) ? a.currentTime / a.duration : 0);
+        return;
+      }
+    } catch {}
+    if (my !== speakId) return;
+  }
+  try {
+    const u = new SpeechSynthesisUtterance(text); u.lang = "en-US"; u.rate = 1.02;
+    let gotBoundary = false;
+    u.onboundary = e => { gotBoundary = true; clock = null; pos = e.charIndex; };
+    u.onend = finish; u.onerror = finish;
+    speechSynthesis.speak(u);
+    setTimeout(() => { if (!gotBoundary && my === speakId && !done) reading(); }, 1500);  // some voices send no word events
+  } catch { reading(); }
+}
+
+/* ---------- voice in (browser speech recognition) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) $("mic").style.display = "none";
+$("mic").onclick = () => {
+  if (S.rec) { S.rec.stop(); return; }
+  stopSpeak();
+  const rec = new SR(); S.rec = rec; rec.lang = "en-US"; rec.interimResults = true;
+  $("mic").classList.add("rec");
+  rec.onresult = e => {
+    $("ta").value = [...e.results].map(r => r[0].transcript).join("");
+    if (e.results[e.results.length - 1].isFinal) { rec.stop(); send(); }
+  };
+  rec.onend = () => { S.rec = null; $("mic").classList.remove("rec"); };
+  rec.onerror = () => toast("Microphone not available");
+  rec.start();
+};
+
+/* ---------- input routing ---------- */
+function send() {
+  const text = $("ta").value.trim(); if (!text) return; $("ta").value = "";
+  if (!S.topic) return startTopic(text);
+  if (/^\s*(zoom( in)?|zoom deeper|go deeper|deeper|dive( in)?|more|options|where next\??)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return askOptions(); }
+  if (/^\s*(zoom out|back|go back|up)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return zoomOut(); }
+  msgUser(text); go({type: "question", value: text});
+}
+function zoomOut() { const p = S.nodes[S.cur]?.parent; if (p) navigate(p); else toast("Already at the top"); }
+function startTopic(topic) {
+  topic = topic.trim(); if (!topic) return;
+  S.topic = topic; S.nodes = {}; S.order = []; S.cur = null;
+  msgs.innerHTML = ""; msgNote("Topic: " + topic); msgUser(topic); renderTree();
+  go({type: "start", value: topic});
+}
+
+$("chatform").onsubmit = e => { e.preventDefault(); send(); };
+$("startform").onsubmit = e => { e.preventDefault(); startTopic($("topic").value); };
+$("back").onclick = zoomOut;
+$("replay").onclick = () => { const n = S.nodes[S.cur]; if (n) narrate(n.narration); };
+$("restart").onclick = () => {
+  if (S.busy) return toast("Still drawing…");
+  stopSpeak(); S.topic = null; S.cur = null; S.nodes = {}; S.order = []; vp.querySelectorAll(".layer").forEach(l => l.remove());
+  $("start").classList.remove("gone"); $("crumbs").innerHTML = ""; $("kindtag").hidden = true; $("replay").hidden = true; $("back").disabled = true; hint(null);
+  msgs.innerHTML = ""; welcome(); renderTree(); $("topic").value = ""; $("topic").focus();
+};
+$("sound").onclick = () => { S.voice = !S.voice; $("sound").classList.toggle("on", S.voice); if (!S.voice) { if (audio) audio.pause(); try { speechSynthesis.cancel(); } catch {} } };
+document.querySelectorAll("#qhelp button").forEach(b => b.onclick = () => { $("ta").value = b.dataset.q; send(); });
+EXAMPLES.forEach(x => { const b = el("button", "chip"); b.textContent = x; b.onclick = () => startTopic(x); $("examples").appendChild(b); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S.cur && document.activeElement !== $("ta")) zoomOut(); });
+
+function welcome() { msgNote("Pick a topic to start. I’ll draw it, tell its story, and you decide where to zoom next."); }
+fetch("/api/config").then(r => r.json()).then(c => {
+  S.gradium = c.gradium; $("model").textContent = (c.gradium ? "Gradium voice · " : "browser voice · ") + c.model;
+}).catch(() => {});
+welcome(); renderTree(); $("topic").focus();
+</script>
+</body></html>"""
+
+
+# ----------------------------------------------------------------------------------------------
+def load_dotenv():
+    f = HERE / ".env"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def main():
+    load_dotenv()
+    CACHE.mkdir(exist_ok=True)
+    port = int(os.environ.get("PORT", "8020"))
+    for p in range(port, port + 20):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            break
+        except OSError:
+            print(f"Port {p} is busy, trying {p + 1}…")
+    else:
+        raise SystemExit("No free port found.")
+
+    asked = {}
+    for name, env, optional in (("espresso", "ESPRESSO_API_KEY", False), ("gemini", "GEMINI_API_KEY", False),
+                                 ("gradium", "GRADIUM_API_KEY", True)):
+        KEYS[name] = os.environ.get(env, "").strip()
+        if not KEYS[name]:
+            label = f"{name.capitalize()} API key" + (" (Enter to skip → browser voice)" if optional else "")
+            try:
+                KEYS[name] = input(f"{label}: ").strip()
+            except EOFError:
+                KEYS[name] = ""
+            if KEYS[name]:
+                asked[env] = KEYS[name]
+        if not KEYS[name] and not optional:
+            raise SystemExit(f"{env} is required.")
+    if asked and input("Save these keys to .env next to this script for next time? [y/N] ").strip().lower() == "y":
+        with open(HERE / ".env", "a", encoding="utf-8") as f:
+            f.writelines(f"{k}={v}\n" for k, v in asked.items())
+        print("Saved to .env (keep it out of git).")
+
+    url = f"http://localhost:{server.server_address[1]}"
+    print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash')}   "
+          f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
+    webbrowser.open(url)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

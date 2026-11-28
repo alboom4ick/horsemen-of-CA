@@ -4,7 +4,12 @@ Espresso (F13) draws every level as labelled vector art, Gemini plans the levels
 the pictures, Gradium narrates. Click a label to zoom into it, type "zoom in" for directions,
 or ask any question (each answer is a new picture).
 
-Run:   python3 deepzoom.py        then open the printed http://localhost:... address
+LIVE: press "Bring it to life" on any level and the static picture becomes a running simulation (PhET style):
+Gemini writes a small model (SimSpec) and binds it to the named vector parts of the Espresso SVG; the browser
+integrates it (RK4) and moves the parts. Grab parts with the mouse, tune sliders, watch live plots, ask "what if…".
+"experiment: <idea>" lets Gemini design a whole new experiment from scratch.
+
+Run:  python3 deepzoom.py        then open the printed http://localhost:... address
 Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY, GRADIUM_API_KEY (optional) — from the environment,
        from a .env file next to this script, or asked in the terminal.
 Optional: GEMINI_MODEL (default gemini-3.8-flash), GRADIUM_VOICE_ID, PORT (default 8020).
@@ -12,8 +17,10 @@ Optional: GEMINI_MODEL (default gemini-3.8-flash), GRADIUM_VOICE_ID, PORT (defau
 import base64
 import hashlib
 import json
+import math
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -29,6 +36,8 @@ ESPRESSO_URL = os.environ.get("ESPRESSO_API_URL",
 GEMINI_BASE = os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta")
 GRADIUM_URL = os.environ.get("GRADIUM_TTS_URL", "https://api.gradium.ai/api/speech/tts")
 KEYS = {}
+NO_THINKING_LEVEL = {}
+LIVE_THINKING = os.environ.get("GEMINI_LIVE_THINKING", "low")   # set to "high" for slower, more careful models
 
 # ----------------------------------------------------------------------------------------------
 # Prompts
@@ -85,6 +94,143 @@ ACTIONS = {
                  "The picture must show the answer."),
 }
 
+EXPR_HELP = """Expressions are plain math strings: numbers, the ids you declared (state, params, derived), t (time in s), pi,
++ - * / % ^, comparisons (< > <= >= == !=), && || !, cond ? a : b, and ONLY these functions: sin cos tan asin acos atan atan2(y,x)
+sqrt abs exp ln log10 min max pow sign floor ceil round hypot clamp(x,lo,hi) step(x) deg(radians) rad(degrees).
+No other names, no code, no strings."""
+
+SYSTEM_SIM = """You turn a static textbook picture into a running, interactive simulation (PhET style) for DEEP ZOOM LIVE.
+The picture is vector art drawn by the Espresso model. You receive it as a PNG, plus its SVG VIEWBOX and PARTS: every named vector
+part with its geometry in SVG user units (x grows to the RIGHT, y grows DOWN). You write a small mathematical model and bind its
+variables to the parts, so the picture itself starts to move. The learner then grabs the moving parts with the mouse, drags
+sliders and watches live plots.
+
+Return ONLY a JSON object (a SimSpec):
+{"template": "pendulum|oscillator|projectile|incline|mechanism|flow_loop|population|circuit|control_loop|reaction|thermal|cycle|custom_ode",
+ "title": "2-6 words",
+ "explain": "2 short sentences: what is simulated and what the learner should try",
+ "state":  [{"id": "theta", "label": "Angle", "unit": "rad", "init": 0.349}, {"id": "omega", "label": "Angular velocity", "unit": "rad/s", "init": 0}],
+ "params": [{"id": "g", "label": "Gravity", "unit": "m/s²", "min": 1, "max": 25, "value": 9.81},
+            {"id": "L", "label": "String length", "unit": "m", "min": 0.3, "max": 3, "value": 1},
+            {"id": "c", "label": "Air damping", "unit": "1/s", "min": 0, "max": 1, "value": 0.05}],
+ "derived": [{"id": "T", "label": "Period", "unit": "s", "expr": "2*pi*sqrt(L/g)"}],
+ "equations": {"theta": "omega", "omega": "-(g/L)*sin(theta) - c*omega"},
+ "drawn": {"theta": 0.349},
+ "time_scale": 1,
+ "bindings": [{"part": "string", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"},
+              {"part": "bob", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"}],
+ "vectors": [{"label": "Gravity", "at": "bob", "dx": "0", "dy": "g*6", "color": "#B5432F"}],
+ "trails": [{"part": "bob", "color": "#D97757"}],
+ "flows": [],
+ "plots": [{"title": "Angle vs time", "series": ["theta"]}, {"title": "Phase portrait", "x": "theta", "y": "omega"}],
+ "events": [{"when": "abs(theta) > 1.5", "say": "That is a huge swing. The small-angle formula no longer holds."}],
+ "challenge": {"goal": "Make the period exactly 2 seconds", "check": "abs(T - 2) < 0.03"},
+ "what_if": ["What if we were on the Moon?", "Make the string four times longer", "Remove the air"]}
+
+MODEL
+- SI units. 1-6 state variables, first-order ODEs (a velocity is its own state variable). "equations" has one expression per
+  state id: its time derivative. Physically correct, including signs. Keep every number finite (never divide by something that can be 0).
+- 2-5 params: the ones a learner wants to play with, default = the real typical value, range wide enough to see a clear change.
+  Add light damping/friction where it exists in reality so motion settles slowly.
+- "init" is the start of the run and should be interesting (displaced from equilibrium, or ready to launch).
+- "derived": useful readouts (period, energy, speed, force); they may only use ids declared before them.
+- "time_scale": simulated seconds per real second (1 for everyday motion; larger for slow things like orbits or populations).
+- Instant changes (a bounce, a stop, a collision, hitting the ground) go into events with "set":
+  {"when": "y <= 0 && vy < 0", "set": {"vy": "-e*vy", "y": "0"}}. "set" may only assign state ids. "say" is a short spoken remark.
+
+BINDINGS (how the picture moves)
+- "part" MUST be one of the PARTS keys, exactly as given. Bind only what changes. Parts that move together (bob and string) each get
+  their own binding with the same expr and origin. Leave static parts (ceiling, ground, axes, ghost outlines) unbound.
+- attr: translateX, translateY (SVG units), rotate (degrees about "origin"), scale / scaleX / scaleY (factor about "origin"),
+  opacity (0..1), fill or stroke (with "range": [lo, hi] and "colors": ["#hex", "#hex"]), strokeWidth, dashFlow (dashes running
+  along a line, units/s).
+- EVERY translateX, translateY and rotate binding MUST carry "increase_moves": "left" | "right" | "up" | "down": the direction
+  on screen in which this part (its centre) moves when the PHYSICAL QUANTITY in the expr (its state variable) INCREASES. The
+  engine measures your expression and fixes its sign from this, so only the physics matters: height y grows -> the ball moves
+  "up"; a pendulum angle measured to the right grows -> bob and string move "right"; distance s slid down a ramp that descends
+  to the left grows -> "left".
+- An object at the end of a rotating arm may also be bound by position instead of rotation:
+  translateX "Lpx*sin(theta)" + translateY "Lpx*cos(theta)". To make a rod or string longer, scale IT about its fixed end and
+  translate the object at its end; do not scale the object itself.
+- "origin": [x, y] in SVG units taken from the PARTS geometry (the real pivot, hinge or fixed end), or "center", "top", "bottom",
+  "left", "right" of the part's own box.
+- In SVG, y grows DOWN. The equilibrium of the model must be the real one on screen (a pendulum hangs straight down from its pivot).
+- "drawn" says which state the picture was drawn in (read it off the geometry: a pendulum whose string goes from [0,0] to
+  [116,320] is 20 degrees to the right, so theta = 0.349). The engine uses that pose as the reference, so write ABSOLUTE
+  expressions ("deg(theta)", "y*120", "1 + x/0.4") and just make "drawn" match the picture. If "drawn" is omitted it equals init.
+- Convert metres to SVG units with a scale read from the geometry (a 340-unit string that is L = 1 m means 340 units per metre).
+  Typical motion should span 5-30% of the viewBox and stay inside it.
+- Springs, ropes and rods between a fixed point and a moving part: scale them about the fixed end so they stay attached,
+  e.g. scaleY "(rest_len_px + y*px_per_m) / rest_len_px" with origin at the fixed end.
+- Existing arrow parts (force arrows in a free-body diagram): scale them about their tail with the force magnitude.
+- The learner can grab any part whose transform depends on a state variable or a parameter, so bind the main objects to state.
+
+EXTRAS (optional, use what teaches)
+- vectors: up to 4 live arrows drawn on top: "at" is a PARTS key or [x, y]; "dx", "dy" in SVG units (dy positive = down),
+  scaled so a typical arrow is 30-120 units long. Do not add vectors that duplicate arrow parts already in the picture.
+- trails: the path traced by a moving part (projectiles, pendulums, orbits).
+- flows: {"along": "<PARTS key whose shape is a line or path>", "speed": "expr, units/s", "count": 10, "color": "#hex"}:
+  dots running along a path (blood, water, electric current).
+- plots: 1-2. Time plot {"title", "series": [ids]} or phase plot {"title", "x": id, "y": id}; ids from state/derived.
+- challenge: one playful, checkable goal. "check" is a boolean expression that turns true when the learner solved it. It MUST
+  be false with the start values and reachable with the sliders or by dragging (not trivially, not impossible).
+- what_if: 3 short questions the learner could ask next.
+
+""" + EXPR_HELP
+
+SYSTEM_WHATIF = """You are the lab partner in DEEP ZOOM LIVE. A simulation (SimSpec) is running on a textbook picture. The learner
+says what to change or asks "what if ...". You change the running experiment and explain the effect.
+
+Return ONLY JSON:
+{"say": "1-3 short spoken sentences: what you changed and what the learner will now see and why",
+ "params": {"<existing param id>": new_value},
+ "state": {"<state id>": new_value},
+ "restart": true|false,
+ "patch": { only when the MODEL itself must change: any of "params" (new or changed param objects), "state" (new state objects),
+            "derived", "equations" (only the ids that change), "bindings", "vectors", "trails", "flows", "plots", "events",
+            "challenge", "what_if", "explain", "time_scale" }}
+
+Rules:
+- Prefer the smallest change. "Stiffer spring", "on the Moon", "twice as heavy" are just "params" (values may go beyond the old
+  range). "Pull it further", "start from rest" are "state" (+ "restart": true to begin the run again from init).
+- Use "patch" only for new physics ("add air drag", "add a second force", "make it bounce"). In "patch", lists of objects with
+  ids (params, state, derived) are merged by id; "equations" is merged by state id; every other list REPLACES the old one, so
+  repeat the entries you want to keep. A new param needs id, label, unit, min, max, value.
+- Bindings may only use the given PARTS KEYS. Keep the model physically correct, SI units.
+- If the learner asks a pure question, answer it in "say" and change nothing.
+- "what_if": when the situation changed, offer 3 fresh follow-up questions in patch.what_if.
+
+""" + EXPR_HELP
+
+SYSTEM_EXPERIMENT = """You design hands-on virtual experiments (PhET style) for DEEP ZOOM LIVE, for school and university students.
+From the learner's idea you create ONE experiment: a simple textbook diagram that the Espresso vector model will draw, and a model
+brief that the next step turns into a running simulation the learner can grab, drag and tune with sliders.
+
+Return ONLY JSON:
+{"title": "2-5 words",
+ "narration": "40-70 words, spoken: what this experiment shows, the key law in plain words, and what to try (drag this, change that). Short sentences, plain text, speak to the learner as you.",
+ "picture_prompt": "the exact request for Espresso",
+ "zoom_targets": ["the 3-6 labelled parts of the picture"],
+ "sim_brief": "for the simulation step: state variables with units and start values, the governing equations, which labelled part moves how (rotates about which point, slides along what, stretches from which end), 3-5 parameters with realistic default values and ranges, instant events (bounces, stops), and one playful challenge with a checkable goal"}
+
+Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing):
+- Ask for a clean side-view textbook diagram in textbook wording: "a labelled diagram of a simple pendulum: a bob on a string
+  hanging from a support, pulled 20 degrees to the right", "free-body diagram of a block on a 30 degree incline with friction",
+  "a labelled diagram of a block hanging from a ceiling on a vertical coil spring".
+- Every object that must move on its own is a separate, named, labelled part (bob, string, block, spring, cart, ball, lever arm,
+  pivot, piston ...). 3-7 parts in total. No decoration, no perspective, no people, no background scenery.
+- Draw the system in the pose where the run starts (pendulum pulled aside, ball at the top, spring stretched).
+- English, at most 400 characters.
+
+Any domain works: mechanics, waves, electricity, heat, control engineering, biology (populations, heart, neuron), chemistry.
+Accuracy first: real laws, real constants, SI units. Pick the simplest model that shows the idea."""
+
+SYSTEM_EXPERIMENTS = """You suggest virtual experiments (PhET style) for DEEP ZOOM LIVE: each one becomes a simple textbook diagram
+that moves, with parts the learner can drag and sliders to tune.
+Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words: what you will discover", "idea": "one sentence describing the setup to build"}]}
+with exactly 3 options. They must fit the topic and the current level, be clearly different from each other, and be simple
+enough for a small mathematical model (a few moving parts, 1-6 variables). Prefer setups with something to grab and a surprise."""
+
 
 # ----------------------------------------------------------------------------------------------
 # API clients
@@ -112,12 +258,23 @@ def post(url, body, headers, timeout):
         raise ApiError(504, str(e))
 
 
-def gemini(system, parts):
+def gemini(system, parts, thinking=None):
+    """thinking: None = model default, or "low" for the interactive live path (several times faster)."""
     model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
     body = {"systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"}}
-    raw, _ = post(f"{GEMINI_BASE}/models/{model}:generateContent", body, {"x-goog-api-key": KEYS["gemini"]}, 120)
+    url, headers = f"{GEMINI_BASE}/models/{model}:generateContent", {"x-goog-api-key": KEYS["gemini"]}
+    if thinking and not NO_THINKING_LEVEL.get(model):
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": thinking}
+    try:
+        raw, _ = post(url, body, headers, 120)
+    except ApiError as e:
+        if e.status != 400 or "thinkingConfig" not in body["generationConfig"]:
+            raise
+        NO_THINKING_LEVEL[model] = True   # this model does not take a thinking level: remember and use its default
+        del body["generationConfig"]["thinkingConfig"]
+        raw, _ = post(url, body, headers, 120)
     data = json.loads(raw)
     try:
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
@@ -211,7 +368,461 @@ def api_tts(req):
     return audio, ctype or "audio/wav"
 
 
-ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify}
+# ----------------------------------------------------------------------------------------------
+# LIVE: SimSpec — Gemini describes a model, we validate every expression before the browser runs it
+# ----------------------------------------------------------------------------------------------
+FUNCS = {"sin": 1, "cos": 1, "tan": 1, "asin": 1, "acos": 1, "atan": 1, "atan2": 2, "sqrt": 1, "abs": 1, "exp": 1,
+         "ln": 1, "log": 1, "log10": 1, "min": -1, "max": -1, "pow": 2, "sign": 1, "floor": 1, "ceil": 1, "round": 1,
+         "hypot": -1, "clamp": 3, "step": 1, "deg": 1, "rad": 1}
+RESERVED = set(FUNCS) | {"t", "pi", "PI"}
+TOKEN = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|&&|\|\||[-+*/%^()<>!?:,])")
+IDENT = re.compile(r"^[A-Za-z_]\w{0,23}$")
+COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
+STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
+ORIGINS = ("center", "top", "bottom", "left", "right")
+SIM_VERSION = 6   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+
+
+def check_expr(src, names):
+    """Parses an expression with the same grammar as the browser engine. Returns the cleaned source or raises
+    ValueError. Nothing is ever evaluated here or in the browser with eval: only whitelisted names and functions pass."""
+    s = str(src).strip().replace("Math.", "").replace("**", "^")
+    if not s or len(s) > 400:
+        raise ValueError("an expression is empty or longer than 400 characters")
+    toks, i = [], 0
+    while i < len(s):
+        m = TOKEN.match(s, i)
+        if not m:
+            if not s[i:].strip():
+                break
+            raise ValueError(f"cannot read '{s[i:i + 10]}' in expression '{s}'")
+        toks.append(m.group(1))
+        i = m.end()
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+
+    def eat(t):
+        if peek() == t:
+            pos[0] += 1
+            return True
+        return False
+
+    def need(t):
+        if not eat(t):
+            raise ValueError(f"expected '{t}' in expression '{s}'")
+
+    def ternary():
+        orr()
+        if eat("?"):
+            ternary()
+            need(":")
+            ternary()
+
+    def orr():
+        andd()
+        while eat("||"):
+            andd()
+
+    def andd():
+        cmp()
+        while eat("&&"):
+            cmp()
+
+    def cmp():
+        add()
+        if peek() in ("<", ">", "<=", ">=", "==", "!="):
+            pos[0] += 1
+            add()
+
+    def add():
+        mul()
+        while peek() in ("+", "-"):
+            pos[0] += 1
+            mul()
+
+    def mul():
+        unary()
+        while peek() in ("*", "/", "%"):
+            pos[0] += 1
+            unary()
+
+    def unary():
+        if peek() in ("-", "+", "!"):
+            pos[0] += 1
+            return unary()
+        atom()
+        if eat("^"):
+            unary()
+
+    def atom():
+        t = peek()
+        if t is None:
+            raise ValueError(f"expression '{s}' ends too early")
+        pos[0] += 1
+        if t == "(":
+            ternary()
+            need(")")
+        elif t[0].isdigit() or t[0] == ".":
+            pass
+        elif t[0].isalpha() or t[0] == "_":
+            if eat("("):
+                if t not in FUNCS:
+                    raise ValueError(f"unknown function '{t}' in '{s}' (allowed: {', '.join(sorted(FUNCS))})")
+                n = 0
+                if not eat(")"):
+                    while True:
+                        ternary()
+                        n += 1
+                        if not eat(","):
+                            break
+                    need(")")
+                if FUNCS[t] >= 0 and n != FUNCS[t]:
+                    raise ValueError(f"function '{t}' takes {FUNCS[t]} argument(s) in '{s}'")
+                if FUNCS[t] < 0 and n < 1:
+                    raise ValueError(f"function '{t}' needs arguments in '{s}'")
+            elif t not in ("pi", "PI", "t") and t not in names:
+                raise ValueError(f"unknown name '{t}' in '{s}' (declare it in state, params or derived first)")
+        else:
+            raise ValueError(f"unexpected '{t}' in expression '{s}'")
+
+    ternary()
+    if pos[0] != len(toks):
+        raise ValueError(f"unexpected '{peek()}' in expression '{s}'")
+    return s
+
+
+def num(v, default=None):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+def color(v, default):
+    return v if isinstance(v, str) and COLOR.match(v) else default
+
+
+def validate_spec(spec, part_keys, strict=True):
+    """Returns a cleaned SimSpec. strict=True raises on anything suspicious (so Gemini can be asked to fix it);
+    strict=False keeps the valid core and silently drops broken optional items."""
+    if not isinstance(spec, dict):
+        raise ValueError("the SimSpec must be a JSON object")
+    keys = set(part_keys)
+    items = lambda k, n: [x for x in (spec.get(k) or []) if isinstance(x, dict)][:n]  # noqa: E731
+
+    def drop(msg):
+        if strict:
+            raise ValueError(msg)
+
+    out = {"template": str(spec.get("template") or "custom_ode")[:30], "title": str(spec.get("title") or "")[:80],
+           "explain": str(spec.get("explain") or "")[:400]}
+    names = set()
+
+    def new_id(x, kind):
+        i = str(x.get("id") or "")
+        if not IDENT.match(i) or i in RESERVED or i in names:
+            raise ValueError(f"{kind} id '{i}' is invalid, reserved or used twice")
+        names.add(i)
+        return i
+
+    out["state"] = []
+    for x in items("state", 12):
+        i = new_id(x, "state")
+        out["state"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
+                             "init": num(x.get("init"), 0.0)})
+    if not out["state"]:
+        raise ValueError("'state' must list at least one variable")
+
+    out["params"] = []
+    for x in items("params", 8):
+        i = new_id(x, "param")
+        v, lo, hi = num(x.get("value")), num(x.get("min")), num(x.get("max"))
+        if v is None:
+            v = lo if lo is not None else (hi if hi is not None else 1.0)
+        if lo is None or hi is None or hi <= lo:
+            lo, hi = (min(0.0, v * 2), max(v * 2, 1.0)) if v >= 0 else (v * 2, 0.0)
+        out["params"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
+                              "min": min(lo, v), "max": max(hi, v), "value": v,
+                              "source_query": str(x.get("source_query") or "")[:120]})
+
+    out["derived"] = []
+    for x in items("derived", 10):
+        try:
+            e = check_expr(x.get("expr", ""), names)   # may only use what is declared above it
+            i = new_id(x, "derived")
+        except ValueError as err:
+            drop(str(err))
+            continue
+        out["derived"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12], "expr": e})
+
+    eqs = spec.get("equations") if isinstance(spec.get("equations"), dict) else {}
+    state_ids = [s["id"] for s in out["state"]]
+    out["equations"] = {}
+    for i in state_ids:
+        if i not in eqs:
+            drop(f"'equations' has no entry for state '{i}'")
+        out["equations"][i] = check_expr(eqs.get(i, "0"), names)   # a broken equation is always fatal
+
+    # The pose the picture was drawn in: the engine treats it as the reference for every transform.
+    drawn = spec.get("drawn") if isinstance(spec.get("drawn"), dict) else {}
+    out["drawn"] = {s["id"]: num(drawn.get(s["id"]), s["init"]) for s in out["state"]}
+    out["drawn"].update({p["id"]: num(drawn.get(p["id"]), p["value"]) for p in out["params"]})
+    ts = num(spec.get("time_scale"), 1.0)
+    out["time_scale"] = ts if ts and ts > 0 else 1.0
+
+    def origin(o):
+        if isinstance(o, list) and len(o) == 2 and all(num(c) is not None for c in o):
+            return [num(o[0]), num(o[1])]
+        return o if isinstance(o, str) and (o in ORIGINS or o in keys) else "center"
+
+    out["bindings"] = []
+    for b in items("bindings", 40):
+        part, attr = str(b.get("part") or ""), str(b.get("attr") or "")
+        if part not in keys:
+            drop(f"binding part '{part}' is not one of the PARTS keys: {', '.join(sorted(keys))}")
+            continue
+        if attr not in TRANSFORMS + STYLES:
+            drop(f"binding attr '{attr}' is not allowed (use {', '.join(TRANSFORMS + STYLES)})")
+            continue
+        try:
+            e = check_expr(b.get("expr", ""), names)
+        except ValueError as err:
+            drop(str(err))
+            continue
+        nb = {"part": part, "attr": attr, "expr": e}
+        if attr in TRANSFORMS[2:]:
+            nb["origin"] = origin(b.get("origin"))
+        if attr in TRANSFORMS[:3] and b.get("increase_moves") in ("left", "right", "up", "down"):
+            nb["increase_moves"] = b["increase_moves"]
+        if attr in ("fill", "stroke"):
+            r = b.get("range") if isinstance(b.get("range"), list) and len(b.get("range")) == 2 else [0, 1]
+            lo, hi = num(r[0], 0.0), num(r[1], 1.0)
+            nb["range"] = [lo, hi if hi != lo else lo + 1]
+            cs = [c for c in (b.get("colors") or []) if isinstance(c, str) and COLOR.match(c)][:4]
+            nb["colors"] = cs if len(cs) >= 2 else ["#9CC7F0", "#E5533C"]
+        out["bindings"].append(nb)
+    if not out["bindings"]:
+        raise ValueError("no valid binding: at least one part of the picture must move (use the exact PARTS keys: "
+                         + ", ".join(sorted(keys)) + ")")
+
+    out["vectors"] = []
+    for v in items("vectors", 6):
+        at = v.get("at")
+        if isinstance(at, list) and len(at) == 2 and all(num(c) is not None for c in at):
+            at = [num(at[0]), num(at[1])]
+        elif not (isinstance(at, str) and at in keys):
+            drop(f"vector 'at' must be a PARTS key or [x, y], got '{at}'")
+            continue
+        try:
+            out["vectors"].append({"label": str(v.get("label") or "")[:24], "at": at, "dx": check_expr(v.get("dx", "0"), names),
+                                   "dy": check_expr(v.get("dy", "0"), names), "color": color(v.get("color"), "#B5432F")})
+        except ValueError as err:
+            drop(str(err))
+
+    out["trails"] = [{"part": t["part"], "color": color(t.get("color"), "#D97757")}
+                     for t in items("trails", 3) if t.get("part") in keys]
+    out["flows"] = []
+    for fl in items("flows", 4):
+        if fl.get("along") not in keys:
+            drop(f"flow 'along' must be a PARTS key, got '{fl.get('along')}'")
+            continue
+        try:
+            out["flows"].append({"along": fl["along"], "speed": check_expr(fl.get("speed", "60"), names),
+                                 "count": int(min(max(num(fl.get("count"), 10), 1), 40)),
+                                 "color": color(fl.get("color"), "#B5432F")})
+        except ValueError as err:
+            drop(str(err))
+
+    out["plots"] = []
+    for pl in items("plots", 2):
+        title = str(pl.get("title") or "")[:50]
+        if pl.get("x") in names and pl.get("y") in names:
+            out["plots"].append({"title": title, "x": pl["x"], "y": pl["y"]})
+            continue
+        series = [s for s in (pl.get("series") or []) if s in names][:3]
+        if series:
+            out["plots"].append({"title": title, "series": series})
+        else:
+            drop("a plot needs 'series' (ids from state/derived) or 'x' and 'y'")
+    if not out["plots"]:
+        out["plots"] = [{"title": out["state"][0]["label"] + " vs time", "series": [state_ids[0]]}]
+
+    out["events"] = []
+    for ev in items("events", 8):
+        try:
+            sets = {k: check_expr(x, names) for k, x in (ev.get("set") or {}).items() if k in state_ids}
+            out["events"].append({"when": check_expr(ev.get("when", ""), names), "say": str(ev.get("say") or "")[:160], "set": sets})
+        except (ValueError, AttributeError) as err:
+            drop(str(err))
+
+    ch = spec.get("challenge")
+    if isinstance(ch, dict) and ch.get("goal") and ch.get("check"):
+        try:
+            out["challenge"] = {"goal": str(ch["goal"])[:200], "check": check_expr(ch["check"], names)}
+        except ValueError as err:
+            drop(str(err))
+    out["what_if"] = [str(w)[:80] for w in (spec.get("what_if") or []) if isinstance(w, str)][:4]
+    out["readouts"] = [r for r in (spec.get("readouts") or []) if r in names and r not in {p["id"] for p in out["params"]}][:6]
+    return out
+
+
+def clean_parts(req):
+    """The part index the browser built from the SVG: [{key, name, bbox, shapes}] (trusted only as far as strings/numbers)."""
+    parts = []
+    for p in (req.get("parts") or [])[:60]:
+        if isinstance(p, dict) and isinstance(p.get("key"), str) and p["key"]:
+            parts.append({"key": p["key"][:60], "name": str(p.get("name") or "")[:80], "label": str(p.get("label") or "")[:80],
+                          "bbox": p.get("bbox"), "shapes": (p.get("shapes") or [])[:6]})
+    return parts
+
+
+def api_simulate(req):
+    parts = clean_parts(req)
+    keys = [p["key"] for p in parts]
+    if not keys:
+        raise ApiError(422, "This picture has no separate vector parts to animate")
+    brief = str(req.get("brief") or "")[:2000]
+    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), req.get("title"), brief, keys]).encode()).hexdigest()[:20]
+    f = CACHE / f"sim_{ck}.json"
+    if f.exists() and not req.get("fresh"):
+        return json.loads(f.read_text(encoding="utf-8"))
+    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+            f"EXPERIMENT BRIEF: {brief or '(none: choose the most instructive model for this picture)'}\n"
+            f"VIEWBOX: {str(req.get('viewBox', ''))[:80]}\nPARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
+    content = [{"text": user}]
+    png = str(req.get("png", "")).split(",")[-1]
+    if png:
+        content.append({"inlineData": {"mimeType": "image/png", "data": png}})
+    err, raw, spec = None, None, None
+    for _ in range(2):   # one normal try, one retry that shows Gemini what was wrong
+        fix = [{"text": f"Your previous SimSpec was rejected: {err}\nPrevious answer: {json.dumps(raw)[:6000]}\n"
+                        "Return the corrected, complete SimSpec."}] if err else []
+        raw = gemini(SYSTEM_SIM, content + fix, LIVE_THINKING)
+        try:
+            spec = validate_spec(raw, keys)
+            break
+        except ValueError as e:
+            err = str(e)
+            print(f"    simspec rejected: {err}")
+    if spec is None:
+        try:
+            spec = validate_spec(raw, keys, strict=False)
+        except ValueError as e:
+            raise ApiError(502, f"Gemini could not build a valid simulation for this picture: {e}")
+    f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    return spec
+
+
+def merge_patch(spec, patch):
+    out = json.loads(json.dumps(spec))
+    if not isinstance(patch, dict):
+        return out
+    for k in ("state", "params", "derived"):
+        if isinstance(patch.get(k), list):
+            by = {x["id"]: x for x in out.get(k) or []}
+            order = list(by)
+            for x in patch[k]:
+                if isinstance(x, dict) and x.get("id"):
+                    if x["id"] not in by:
+                        order.append(x["id"])
+                    by[x["id"]] = {**by.get(x["id"], {}), **x}
+            out[k] = [by[i] for i in order]
+    if isinstance(patch.get("equations"), dict):
+        out["equations"] = {**out.get("equations", {}), **patch["equations"]}
+    for k in ("bindings", "vectors", "trails", "flows", "plots", "events", "challenge", "what_if", "explain", "time_scale"):
+        if k in patch:
+            out[k] = patch[k]
+    return out
+
+
+def api_whatif(req):
+    keys = [str(k)[:60] for k in (req.get("parts") or []) if isinstance(k, str)][:80]
+    try:
+        spec = validate_spec(req.get("spec"), keys, strict=False)
+    except ValueError as e:
+        raise ApiError(400, f"Bad SimSpec: {e}")
+    values = {k: num(v) for k, v in (req.get("values") or {}).items() if isinstance(k, str) and num(v) is not None}
+    user = (f"TOPIC: {req.get('topic', '')}\nSCENE: {req.get('title', '')}\nPARTS KEYS: {', '.join(keys)}\n"
+            f"CURRENT SIMSPEC:\n{json.dumps(spec, ensure_ascii=False)}\nCURRENT VALUES: {json.dumps(values)}\n"
+            f"LEARNER SAYS: {str(req.get('question', ''))[:300]}")
+
+    def apply(res, with_patch):
+        new = merge_patch(spec, res.get("patch") if with_patch else None)
+        want = res.get("params") if isinstance(res.get("params"), dict) else {}
+        for p in new.get("params") or []:
+            v = num(want.get(p.get("id")))
+            if v is not None:   # "double the stiffness" may leave the slider range: widen it
+                p["value"], p["min"], p["max"] = v, min(num(p.get("min"), v), v), max(num(p.get("max"), v), v)
+        return validate_spec(new, keys)
+
+    err, res, new = None, {}, None
+    for _ in range(2):
+        res = gemini(SYSTEM_WHATIF, [{"text": user + (f"\nYour previous answer was rejected: {err}. Fix it." if err else "")}], LIVE_THINKING)
+        if not isinstance(res, dict):
+            res, err = {}, "the answer must be a JSON object"
+            continue
+        try:
+            new = apply(res, True)
+            break
+        except ValueError as e:
+            err = str(e)
+            print(f"    what-if patch rejected: {err}")
+    if new is None:
+        try:
+            new = apply(res, False)   # keep at least the parameter changes
+        except ValueError:
+            new = spec
+    ids = {s["id"] for s in new["state"]}
+    state = {k: num(v) for k, v in (res.get("state") or {}).items() if k in ids and num(v) is not None} \
+        if isinstance(res.get("state"), dict) else {}
+    return {"say": str(res.get("say") or "Done.")[:500], "spec": new, "state": state, "restart": bool(res.get("restart"))}
+
+
+def api_experiment(req):
+    idea = str(req.get("idea", "")).strip()[:300]
+    if not idea:
+        raise ApiError(400, "Describe the experiment first")
+    user = f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}"
+    lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING)
+    for k in ("title", "narration", "picture_prompt", "sim_brief"):
+        if not isinstance(lvl, dict) or not lvl.get(k):
+            raise ApiError(502, f"Gemini answer is missing '{k}'")
+    return {"title": str(lvl["title"])[:80], "narration": str(lvl["narration"])[:900], "picture_kind": "diagram",
+            "picture_prompt": str(lvl["picture_prompt"])[:600], "sim_brief": str(lvl["sim_brief"])[:2000],
+            "zoom_targets": [str(t) for t in (lvl.get("zoom_targets") or [])][:8], "directions": []}
+
+
+def api_experiments(req):
+    path = req.get("path") or []
+    user = (f"TOPIC: {req.get('topic') or '(none yet: suggest classic school physics experiments)'}\n"
+            f"PATH SO FAR: {path_text(path)}\nCURRENT LEVEL: {path[-1] if path else '(none)'}")
+    opts = gemini(SYSTEM_EXPERIMENTS, [{"text": user}], LIVE_THINKING)
+    opts = opts.get("options") if isinstance(opts, dict) else []
+    return {"options": [{"title": str(o["title"])[:60], "teaser": str(o.get("teaser") or "")[:120], "idea": str(o["idea"])[:300]}
+                        for o in (opts or []) if isinstance(o, dict) and o.get("title") and o.get("idea")][:3]}
+
+
+ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify,
+          "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment,
+          "/api/experiments": api_experiments}
+MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
+RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
+
+
+def rate_ok(ip):
+    """Simple sliding-window limit per client address for /api/* (protects the paid upstream keys)."""
+    now = time.time()
+    with RATE["lock"]:
+        hits = [t for t in RATE["hits"].get(ip, []) if now - t < RATE["window"]]
+        ok = len(hits) < RATE["limit"]
+        if ok:
+            hits.append(now)
+        RATE["hits"][ip] = hits
+        return ok
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -236,10 +847,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if not rate_ok(self.client_address[0]):
+            return self._send(429, {"error": "Too many requests, slow down a little"})
         try:
-            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            size = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return self._send(400, {"error": "Bad Content-Length"})
+        if size < 0 or size > MAX_BODY:
+            return self._send(413, {"error": "Request is too large"})
+        try:
+            req = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
             return self._send(400, {"error": "Body must be JSON"})
+        if not isinstance(req, dict):
+            return self._send(400, {"error": "Body must be a JSON object"})
         t0 = time.time()
         try:
             if path == "/api/tts":
@@ -249,7 +870,8 @@ class Handler(BaseHTTPRequestHandler):
             if not fn:
                 return self._send(404, {"error": "not found"})
             res = fn(req)
-            print(f"200 {path:<12} {time.time() - t0:5.1f}s  {str(req.get('action') or req.get('title') or '')[:60]}")
+            print(f"200 {path:<12} {time.time() - t0:5.1f}s  "
+                  f"{str(req.get('action') or req.get('title') or req.get('idea') or req.get('question') or '')[:60]}")
             self._send(200, res)
         except ApiError as e:
             print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
@@ -413,6 +1035,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 #tree .tn .via{font:11px var(--mono);color:var(--faint);margin-left:auto}
 #tree .empty{color:var(--faint);text-align:center;margin-top:30px;font-size:13px}
 @media (max-width:900px){aside{width:330px}}
+/*@@LIVE_CSS@@*/
 </style></head>
 <body>
 <section class="stage">
@@ -430,12 +1053,15 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
       <p>Pick any topic. Click a label to zoom deeper, type “zoom in” for new directions, or ask anything — every answer becomes a new picture.</p>
       <form class="bigin" id="startform"><input id="topic" placeholder="e.g. a volcano, the human eye, a smartphone…" autocomplete="off"><button class="go">Explore <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></form>
       <div class="examples" id="examples"></div>
+      <div class="labline"><b>…or run an experiment.</b> Gemini designs it, Espresso draws it, you grab it and play.</div>
+      <div class="examples labs" id="labs"></div>
     </div>
     <div id="status"><span class="g">·</span><span class="s"></span><span class="t"></span></div>
-    <div class="stagebtns"><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
+    <div class="stagebtns"><button class="tbtn life" id="lifebtn" hidden title="Turn this picture into a running simulation">⚡<span>Bring it to life</span></button><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
     <div id="subs" class="off"><span></span></div>
     <div class="hint" id="hint"></div>
     <div class="kindtag" id="kindtag" hidden></div>
+<!--@@LIVE_HTML@@-->
   </div>
 </section>
 
@@ -443,7 +1069,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
   <div class="chead"><div class="tabs"><button class="on" data-tab="msgs">Chat</button><button data-tab="tree">Journey</button></div><span class="sp"></span><small id="model"></small></div>
   <div id="msgs"></div>
   <div id="tree" hidden></div>
-  <div class="qhelp" id="qhelp"><button data-q="zoom in">zoom in</button><button data-q="zoom out">zoom out</button><button data-q="Why is this important?">why is this important?</button></div>
+  <div class="qhelp" id="qhelp"><button data-q="zoom in">zoom in</button><button data-q="zoom out">zoom out</button><button data-q="bring it to life">⚡ bring it to life</button><button data-q="experiments">🧪 experiments</button><button data-q="Why is this important?">why is this important?</button></div>
   <form class="composer" id="chatform">
     <input id="ta" placeholder="Ask anything, or type “zoom in”…" autocomplete="off">
     <button type="button" class="ib" id="mic" title="Speak"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -463,8 +1089,9 @@ const ICON = {
   map: '<path d="m9 4-6 2v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
   warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
+  flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/>',
 };
-const VIA = {start: "", part: "label", option: "zoom in", question: "question"};
+const VIA = {start: "", part: "label", option: "zoom in", question: "question", experiment: "experiment"};
 const icon = (n, c = "i") => `<svg class="${c}" viewBox="0 0 24 24">${ICON[n] || ICON.diagram}</svg>`;
 
 const S = {topic: null, nodes: {}, order: [], cur: null, busy: false, voice: true, gradium: false, seq: 0, rec: null};
@@ -497,7 +1124,7 @@ function status(text) {
   statusTimer = setInterval(() => { st.querySelector(".g").textContent = GLYPHS[i++ % GLYPHS.length];
     st.querySelector(".t").textContent = Math.floor((Date.now() - t0) / 1000) + "s"; }, 120);
 }
-function hint(text) { const h = $("hint"); h.textContent = text || (S.cur ? "Click any label to zoom in · type “zoom in” for directions · ask anything" : ""); h.classList.toggle("hot", !!text); }
+function hint(text) { const h = $("hint"); h.textContent = text || (S.cur ? "Click any label to zoom in · ⚡ bring it to life · ask anything" : ""); h.classList.toggle("hot", !!text); }
 
 /* ---------- chat ---------- */
 const msgs = $("msgs");
@@ -605,6 +1232,7 @@ function releaseZoom() {
   L.style.transition = "transform .8s ease, filter .8s, opacity .8s"; L.style.transform = "none"; L.style.filter = "none"; L.style.opacity = "1";
 }
 function reveal(node, dir) {
+  stopLive();   // a simulation belongs to the picture it runs on
   const old = currentLayer(); if (old) clearTimeout(old._drift);
   const L = makeLayer(node); L.classList.add("current");
   L.style.transition = "none"; L.style.opacity = "0";
@@ -621,7 +1249,7 @@ function reveal(node, dir) {
   }
   setTimeout(() => { L.classList.add("pulse"); setTimeout(() => L.classList.remove("pulse"), 3000); }, 1200);
   S.cur = node.id; crumbs(); hint(null); kindTag(node); renderTree();
-  $("replay").hidden = false;
+  $("replay").hidden = false; $("lifebtn").hidden = false;
 }
 function crumbs() {
   const c = $("crumbs"); c.innerHTML = "";
@@ -645,6 +1273,7 @@ function navigate(id) {
 /* ---------- the core: go one level ---------- */
 async function go(action, rect) {
   if (S.busy) return toast("Still drawing the last picture…");
+  stopLive();
   const parent = S.nodes[S.cur] || null;
   const ckey = action.type + ":" + action.value.toLowerCase();
   if (parent?.children[ckey]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
@@ -799,9 +1428,14 @@ $("mic").onclick = () => {
 /* ---------- input routing ---------- */
 function send() {
   const text = $("ta").value.trim(); if (!text) return; $("ta").value = "";
+  const ex = text.match(/^\s*(?:experiment|simulate|simulation|lab)\s*[:\-—]?\s+(.{3,})$/i);
+  if (ex && !/^(it|this)\b/i.test(ex[1])) { msgUser(text); return goExperiment(ex[1]); }
+  if (/^\s*(experiments?|suggest (an )?experiments?|lab)\s*[.!?]?\s*$/i.test(text)) { msgUser(text); return askExperiments(); }
   if (!S.topic) return startTopic(text);
   if (/^\s*(zoom( in)?|zoom deeper|go deeper|deeper|dive( in)?|more|options|where next\??)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return askOptions(); }
   if (/^\s*(zoom out|back|go back|up)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return zoomOut(); }
+  if (/^\s*(bring (it|this) to life|make (it|this) (move|live|alive)|animate( it| this)?|simulate (it|this)|go live|live|stop|exit live)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return bringToLife(); }
+  if (LIVE.on) { msgUser(text); return whatIf(text); }   // while a simulation runs, everything you say changes the experiment
   msgUser(text); go({type: "question", value: text});
 }
 function zoomOut() { const p = S.nodes[S.cur]?.parent; if (p) navigate(p); else toast("Already at the top"); }
@@ -818,14 +1452,16 @@ $("back").onclick = zoomOut;
 $("replay").onclick = () => { const n = S.nodes[S.cur]; if (n) narrate(n.narration); };
 $("restart").onclick = () => {
   if (S.busy) return toast("Still drawing…");
-  stopSpeak(); S.topic = null; S.cur = null; S.nodes = {}; S.order = []; vp.querySelectorAll(".layer").forEach(l => l.remove());
-  $("start").classList.remove("gone"); $("crumbs").innerHTML = ""; $("kindtag").hidden = true; $("replay").hidden = true; $("back").disabled = true; hint(null);
+  stopLive(); stopSpeak(); S.topic = null; S.cur = null; S.nodes = {}; S.order = []; vp.querySelectorAll(".layer").forEach(l => l.remove());
+  $("start").classList.remove("gone"); $("crumbs").innerHTML = ""; $("kindtag").hidden = true; $("replay").hidden = true; $("lifebtn").hidden = true; $("back").disabled = true; hint(null);
   msgs.innerHTML = ""; welcome(); renderTree(); $("topic").value = ""; $("topic").focus();
 };
 $("sound").onclick = () => { S.voice = !S.voice; $("sound").classList.toggle("on", S.voice); if (!S.voice) { if (audio) audio.pause(); try { speechSynthesis.cancel(); } catch {} } };
 document.querySelectorAll("#qhelp button").forEach(b => b.onclick = () => { $("ta").value = b.dataset.q; send(); });
 EXAMPLES.forEach(x => { const b = el("button", "chip"); b.textContent = x; b.onclick = () => startTopic(x); $("examples").appendChild(b); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && S.cur && document.activeElement !== $("ta")) zoomOut(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S.cur && document.activeElement !== $("ta")) { if (LIVE.on) stopLive(); else zoomOut(); } });
+
+/*@@LIVE_JS@@*/
 
 function welcome() { msgNote("Pick a topic to start. I’ll draw it, tell its story, and you decide where to zoom next."); }
 fetch("/api/config").then(r => r.json()).then(c => {
@@ -834,6 +1470,592 @@ fetch("/api/config").then(r => r.json()).then(c => {
 welcome(); renderTree(); $("topic").focus();
 </script>
 </body></html>"""
+
+# ----------------------------------------------------------------------------------------------
+# LIVE mode (client): the Espresso picture becomes a running simulation
+# ----------------------------------------------------------------------------------------------
+LIVE_CSS = r"""
+/* ---------- live mode ---------- */
+.tbtn.life{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:500}
+.tbtn.life:hover{background:var(--accent-2);color:#fff;border-color:var(--accent-2)}
+.tbtn.life.on{background:var(--panel);color:var(--accent-2)}
+.labline{margin-top:22px;font-size:13px;color:var(--muted)}
+.labline b{color:var(--text);font-weight:500}
+.examples.labs{margin-top:10px}
+.chip.lab{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));color:var(--accent-2)}
+.chip.lab:hover{background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--accent-2);border-color:var(--accent)}
+#vp.live .layer.current{inset:0 296px 200px 0;padding:22px 22px 14px}
+#vp.live .layer.current svg{touch-action:none}
+#vp.live .hint,#vp.live .kindtag{display:none}
+#vp.live #subs{bottom:214px;left:calc(50% - 148px);max-width:min(600px,58%)}
+#vp.live #subs span{font-size:15.5px}
+#vp.live .stagebtns{right:308px}
+.lv-side{position:absolute;right:12px;top:12px;bottom:12px;width:272px;overflow:auto;background:var(--side);border:1px solid var(--border);border-radius:14px;padding:14px;z-index:3;display:flex;flex-direction:column;gap:12px}
+.lv-h{display:flex;align-items:flex-start;gap:7px;font:500 17px/1.25 var(--serif)}
+.lv-h .bolt{color:var(--accent)}
+.lv-x{color:var(--muted);font-size:13px;line-height:1.45}
+.lv-p{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:baseline;margin-bottom:9px;font-size:13px}
+.lv-p output{font:12px var(--mono);color:var(--accent-2)}
+.lv-p input{grid-column:1/3;width:100%;accent-color:var(--accent);margin:2px 0 0}
+.lv-read{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lv-read div{background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:5px 8px;min-width:0}
+.lv-read small{display:block;color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lv-read b{font:500 13px var(--mono);white-space:nowrap}
+.lv-chal{background:color-mix(in srgb,var(--accent) 9%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 35%,var(--border));border-radius:10px;padding:8px 10px;font-size:13px}
+.lv-chal small{display:block;color:var(--accent-2);font-weight:500;margin-bottom:2px}
+.lv-chal.done{background:color-mix(in srgb,var(--ok) 12%,var(--panel));border-color:color-mix(in srgb,var(--ok) 45%,var(--border))}
+.lv-chal.done small{color:var(--ok)}
+.lv-cap{font-size:11.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:-6px}
+.lv-side .targets{margin-top:0}
+.lv-side .targets button{background:var(--panel);text-align:left;border-radius:10px;padding:5px 10px}
+.lv-foot{margin-top:auto;display:flex;justify-content:space-between}
+.lv-bottom{position:absolute;left:12px;right:296px;bottom:12px;height:186px;background:var(--side);border:1px solid var(--border);border-radius:14px;z-index:3;display:flex;flex-direction:column}
+.lv-ctl{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--border);overflow:hidden}
+.lv-ctl>*{flex:none}
+.lv-ctl .sp{flex:1}
+.lv-ctl .ib{width:30px;height:30px}
+.lv-t{font:12px var(--mono);color:var(--muted);margin-left:6px;min-width:64px;white-space:nowrap}
+.lv-ctl .lv-tip{font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.lv-plots{flex:1;display:flex;gap:8px;padding:8px;min-height:0}
+.lv-plot{flex:1;position:relative;min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.lv-plot canvas{position:absolute;inset:0;width:100%;height:100%}
+.lv-grab{cursor:grab}
+.lv-grab:hover{filter:drop-shadow(0 0 2.5px var(--accent))}
+.lv-dragging,.lv-dragging .lv-grab{cursor:grabbing!important}
+.lv-ov{pointer-events:none}
+@media (max-width:1100px){.lv-side{width:232px}#vp.live .layer.current{inset:0 256px 200px 0}.lv-bottom{right:256px}#vp.live .stagebtns{right:268px}}
+"""
+
+LIVE_HTML = r"""
+    <div id="live" hidden>
+      <div class="lv-side">
+        <div class="lv-h"><span class="bolt">⚡</span><span id="lvTitle"></span></div>
+        <div class="lv-x" id="lvExplain"></div>
+        <div id="lvParams"></div>
+        <div class="lv-read" id="lvRead"></div>
+        <div class="lv-chal" id="lvChal" hidden><small></small><span></span></div>
+        <div class="lv-cap" id="lvWhatCap">Ask what if…</div>
+        <div class="targets" id="lvWhat"></div>
+        <div class="lv-foot"><button class="mini" id="lvRegen" title="Ask Gemini to build the model again">↻ Rebuild model</button><button class="mini" id="lvResetAll" title="Sliders back to the original values">Reset all</button></div>
+      </div>
+      <div class="lv-bottom">
+        <div class="lv-ctl">
+          <button class="ib" id="lvReset" title="Restart from the beginning"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+          <button class="ib send" id="lvPlay" title="Play / pause (space)"></button>
+          <button class="ib" id="lvStep" title="One step forward"><svg class="i" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7z"/><path d="M19 5v14"/></svg></button>
+          <div class="tabs" id="lvSpeed"><button data-s="0.25">slow</button><button data-s="1" class="on">1×</button><button data-s="2">fast</button></div>
+          <span class="lv-t" id="lvTime"></span><span class="sp"></span><span class="lv-tip" id="lvTip"></span>
+        </div>
+        <div class="lv-plots" id="lvPlots"></div>
+      </div>
+    </div>
+"""
+
+LIVE_JS = r"""
+/* ====================================================================================================
+   LIVE — the picture on screen becomes a simulation.
+   Espresso drew the SVG once; everything below moves its own vector parts in the browser:
+   part index → SimSpec from Gemini (/api/simulate) → RK4 engine → bindings, drag, sliders, live plots.
+   ==================================================================================================== */
+const SHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
+const SVGNS = "http://www.w3.org/2000/svg";
+const PALETTE = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5"];
+const TF = ["translateX", "translateY", "rotate", "scale", "scaleX", "scaleY"];
+const LIVE = {on: false, node: null, svg: null, idx: null, c: null, env: null, playing: true, speed: 1, drag: null, raf: 0, last: 0, tick: 0, lastSay: 0, loading: false};
+const PLAY_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>', PAUSE_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
+
+/* ---------- safe expression compiler: a tiny parser, never eval / new Function ---------- */
+const FN = Object.assign(Object.create(null), {
+  sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
+  sqrt: Math.sqrt, abs: Math.abs, exp: Math.exp, ln: Math.log, log: Math.log, log10: Math.log10, min: Math.min, max: Math.max,
+  pow: Math.pow, sign: Math.sign, floor: Math.floor, ceil: Math.ceil, round: Math.round, hypot: Math.hypot,
+  clamp: (x, a, b) => Math.min(Math.max(x, a), b), step: x => x > 0 ? 1 : 0, deg: x => x * 180 / Math.PI, rad: x => x * Math.PI / 180,
+});
+function compileExpr(src) {
+  const s = String(src).replace(/Math\./g, "").replace(/\*\*/g, "^");
+  const re = /\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|&&|\|\||[-+*\/%^()<>!?:,])/y;
+  const tok = []; let i = 0;
+  while (i < s.length) {
+    re.lastIndex = i; const m = re.exec(s);
+    if (!m) { if (!s.slice(i).trim()) break; throw new Error("cannot read “" + s.slice(i, i + 10) + "” in " + s); }
+    tok.push(m[1]); i = re.lastIndex;
+  }
+  let p = 0;
+  const eat = t => tok[p] === t ? (p++, true) : false;
+  const need = t => { if (!eat(t)) throw new Error("expected " + t + " in " + s); };
+  const CMP = {"<": (a, b) => a < b, ">": (a, b) => a > b, "<=": (a, b) => a <= b, ">=": (a, b) => a >= b, "==": (a, b) => a === b, "!=": (a, b) => a !== b};
+  function ternary() { const c = or(); if (!eat("?")) return c; const a = ternary(); need(":"); const b = ternary(); return e => c(e) ? a(e) : b(e); }
+  function or() { let a = and(); while (eat("||")) { const l = a, r = and(); a = e => (l(e) || r(e)) ? 1 : 0; } return a; }
+  function and() { let a = cmp(); while (eat("&&")) { const l = a, r = cmp(); a = e => (l(e) && r(e)) ? 1 : 0; } return a; }
+  function cmp() { const l = add(), f = CMP[tok[p]]; if (!f) return l; p++; const r = add(); return e => f(l(e), r(e)) ? 1 : 0; }
+  function add() { let a = mul(); for (;;) { if (eat("+")) { const l = a, r = mul(); a = e => l(e) + r(e); } else if (eat("-")) { const l = a, r = mul(); a = e => l(e) - r(e); } else return a; } }
+  function mul() { let a = unary(); for (;;) { if (eat("*")) { const l = a, r = unary(); a = e => l(e) * r(e); } else if (eat("/")) { const l = a, r = unary(); a = e => l(e) / r(e); } else if (eat("%")) { const l = a, r = unary(); a = e => l(e) % r(e); } else return a; } }
+  function unary() { if (eat("-")) { const a = unary(); return e => -a(e); } if (eat("+")) return unary(); if (eat("!")) { const a = unary(); return e => a(e) ? 0 : 1; } const a = atom(); if (!eat("^")) return a; const b = unary(); return e => Math.pow(a(e), b(e)); }
+  function atom() {
+    const t = tok[p++];
+    if (t === undefined) throw new Error("expression ends too early: " + s);
+    if (t === "(") { const a = ternary(); need(")"); return a; }
+    if (/^[\d.]/.test(t)) { const v = parseFloat(t); return () => v; }
+    if (/^[A-Za-z_]/.test(t)) {
+      if (eat("(")) {
+        const f = FN[t], args = []; if (!f) throw new Error("unknown function " + t);
+        if (!eat(")")) { do args.push(ternary()); while (eat(",")); need(")"); }
+        if (args.length === 1) { const a = args[0]; return e => f(a(e)); }
+        return e => f(...args.map(a => a(e)));
+      }
+      if (t === "pi" || t === "PI") return () => Math.PI;
+      return e => { const v = e[t]; return typeof v === "number" ? v : 0; };   // env has no prototype: only declared ids resolve
+    }
+    throw new Error("unexpected " + t + " in " + s);
+  }
+  const f = ternary(); if (p !== tok.length) throw new Error("unexpected " + tok[p] + " in " + s);
+  return f;
+}
+
+/* ---------- small helpers ---------- */
+function fmt(v) { if (!Number.isFinite(v)) return "–"; const a = Math.abs(v); if (a < 1e-9) return "0"; if (a >= 1e6 || a < 1e-3) return v.toExponential(2); return String(+v.toPrecision(3)); }
+function svgEl(tag, attrs, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function mmul(A, B) { return [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]]; }
+function mapPt(M, q) { return M ? [M[0] * q[0] + M[2] * q[1] + M[4], M[1] * q[0] + M[3] * q[1] + M[5]] : q; }
+function unmapPt(M, q) { if (!M) return q; const d = M[0] * M[3] - M[1] * M[2] || 1e-9, x = q[0] - M[4], y = q[1] - M[5]; return [(M[3] * x - M[2] * y) / d, (-M[1] * x + M[0] * y) / d]; }
+function hexRgb(h) { h = h.slice(1); if (h.length < 6) h = [...h.slice(0, 3)].map(c => c + c).join(""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mixColors(cols, k) { k = Math.min(Math.max(k, 0), 1) * (cols.length - 1); const i = Math.min(Math.floor(k), cols.length - 2), f = k - i; return "rgb(" + cols[i].map((c, j) => Math.round(c + (cols[i + 1][j] - c) * f)).join(",") + ")"; }
+
+/* ---------- 1. index the SVG: which shapes form which named part ---------- */
+// Espresso diagrams come as <g data-part="bob">; illustrations name each shape with a comment (<!--spring-->).
+function indexParts(svg) {
+  const parts = new Map();
+  const get = (key, name) => { if (!parts.has(key)) parts.set(key, {key, name: name || "", label: "", els: [], shapes: [], followers: []}); const P = parts.get(key); if (name && !P.name) P.name = name; return P; };
+  const slug = s => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  const firstComment = g => { for (const n of g.childNodes) if (n.nodeType === 8 && n.nodeValue.trim()) return n.nodeValue.trim(); return ""; };
+  const isBg = s => s.getAttribute("data-role") === "background";
+  if (svg.querySelector("[data-part]")) {
+    svg.querySelectorAll("[data-part]").forEach(g => {
+      if (g.closest("[data-labels]")) return;
+      const P = get(g.getAttribute("data-part"), firstComment(g));
+      const shapes = [...g.querySelectorAll(SHAPES)].filter(s => !s.closest("[data-label]") && !isBg(s));
+      if (shapes.length) { P.els.push(g); P.shapes.push(...shapes); } else P.followers.push({el: g});   // a label-only group follows its part
+    });
+    svg.querySelectorAll("[data-labels] [data-label]").forEach(g => { const P = parts.get(g.getAttribute("data-label")); if (P) P.followers.push({el: g}); });
+  } else {
+    const w = document.createTreeWalker(svg, NodeFilter.SHOW_COMMENT); let c, found = 0;
+    while ((c = w.nextNode())) {
+      const name = c.nodeValue.trim(); let s = c.nextSibling; while (s && s.nodeType !== 1) s = s.nextSibling;
+      if (!name || !s || !s.matches(SHAPES) || isBg(s)) continue;
+      const P = get(slug(name) || "part", name), holder = s.closest("g[data-component-id]") || s;
+      if (!P.els.includes(holder)) P.els.push(holder); P.shapes.push(s); found++;
+    }
+    if (!found) [...svg.querySelectorAll(SHAPES)].filter(s => !isBg(s)).slice(0, 60).forEach((s, i) => { const P = get("e" + (i + 1)); P.els.push(s); P.shapes.push(s); });
+  }
+  const r1 = v => Math.round(v * 10) / 10, at = (s, k) => r1(parseFloat(s.getAttribute(k)) || 0);
+  const list = [];
+  for (const P of parts.values()) {
+    if (!P.els.length) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; P.geo = []; P.pts = [];
+    for (const s of P.shapes) {
+      let b; try { b = s.getBBox(); } catch { continue; }
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+      P.pts.push([b.x + b.width / 2, b.y + b.height / 2]);
+      if (P.geo.length >= 6) continue;
+      const tag = s.tagName.toLowerCase();
+      if (tag === "line") P.geo.push({t: "line", from: [at(s, "x1"), at(s, "y1")], to: [at(s, "x2"), at(s, "y2")]});
+      else if (tag === "circle") P.geo.push({t: "circle", c: [at(s, "cx"), at(s, "cy")], r: at(s, "r")});
+      else if (tag === "ellipse") P.geo.push({t: "ellipse", c: [at(s, "cx"), at(s, "cy")], rx: at(s, "rx"), ry: at(s, "ry")});
+      else if (tag === "polygon" || tag === "polyline") P.geo.push({t: tag, pts: (s.getAttribute("points") || "").trim().split(/[\s,]+/).slice(0, 16).map(v => r1(parseFloat(v)))});
+      else P.geo.push({t: tag, box: [r1(b.x), r1(b.y), r1(b.width), r1(b.height)]});
+    }
+    if (!Number.isFinite(x0)) continue;
+    P.bbox = [x0, y0, x1 - x0, y1 - y0]; P.center = [(x0 + x1) / 2, (y0 + y1) / 2];
+    for (const f of P.followers) {   // a label follows the point of its part it is attached to
+      const dot = f.el.querySelector('circle[data-role="leader"]'); let c;
+      if (dot) c = [parseFloat(dot.getAttribute("cx")) || 0, parseFloat(dot.getAttribute("cy")) || 0];
+      else { let b; try { b = f.el.getBBox(); } catch { b = null; } c = b ? [b.x + b.width / 2, b.y + b.height / 2] : P.center; }
+      f.anchor = dot ? c : P.pts.reduce((best, q) => Math.hypot(q[0] - c[0], q[1] - c[1]) < Math.hypot(best[0] - c[0], best[1] - c[1]) ? q : best, P.center);
+      const tx = f.el.querySelector("text"); if (tx && !P.label) P.label = tx.textContent.trim();
+    }
+    list.push(P);
+  }
+  return {list, byKey: new Map(list.map(P => [P.key, P])),
+          summary: list.slice(0, 40).map(P => ({key: P.key, name: P.name, label: P.label, bbox: P.bbox.map(r1), shapes: P.geo}))};
+}
+
+/* ---------- 2. compile a SimSpec against the indexed parts ---------- */
+function originOf(o, P, byKey) {
+  const [x, y, w, h] = P.bbox;
+  if (Array.isArray(o) && o.length === 2 && o.every(Number.isFinite)) return o;
+  if (typeof o === "string") { const k = {top: [x + w / 2, y], bottom: [x + w / 2, y + h], left: [x, y + h / 2], right: [x + w, y + h / 2]}[o]; if (k) return k; if (byKey.has(o)) return byKey.get(o).center; }
+  return [x + w / 2, y + h / 2];
+}
+// Gemini says where a part goes on screen when its physical quantity grows ("up", "right"…). We measure what the binding
+// really does at the drawn pose and flip it if it disagrees, so y-down and clockwise-positive never bite.
+function signFor(b, P, base, C) {
+  const want = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]}[b.dir]; if (!want) return 1;
+  const got = b.attr === "translateX" ? [1, 0] : b.attr === "translateY" ? [0, 1] : b.attr === "rotate" ? [-(P.center[1] - b.origin[1]), P.center[0] - b.origin[0]] : null;
+  if (!got) return 1;
+  const dot = got[0] * want[0] + got[1] * want[1], len = Math.hypot(got[0], got[1]);
+  if (!(len > 1e-6) || Math.abs(dot) < 0.15 * len) return 1;
+  const named = b.src.match(/[A-Za-z_]\w*/g) || [], params = C.spec.params.map(p => p.id);
+  const order = [...named.filter(x => C.ids.includes(x)), ...C.ids, ...named.filter(x => params.includes(x))];
+  for (const id of order) {   // the quantity this binding follows: the first variable that actually changes it
+    const v = base[id], eps = 1e-4 * Math.max(1, Math.abs(v));
+    base[id] = v + eps; derive(C, base); const hi = b.f(base); base[id] = v - eps; derive(C, base); const lo = b.f(base); base[id] = v; derive(C, base);
+    const d = hi - lo; if (Number.isFinite(d) && Math.abs(d) > 1e-12) return Math.sign(d) * dot < 0 ? -1 : 1;
+  }
+  return 1;
+}
+function compileSpec(spec, idx) {
+  const C = {spec, ids: spec.state.map(s => s.id), ts: spec.time_scale > 0 ? spec.time_scale : 1, sync: {}, parts: []};
+  C.eq = C.ids.map(id => compileExpr(spec.equations[id] ?? "0"));
+  C.derived = (spec.derived || []).map(d => ({id: d.id, f: compileExpr(d.expr)}));
+  C.events = (spec.events || []).map(ev => ({when: compileExpr(ev.when), say: ev.say || "", was: false, set: Object.entries(ev.set || {}).map(([id, x]) => [id, compileExpr(x)])}));
+  C.check = spec.challenge ? compileExpr(spec.challenge.check) : null;
+  // x' = v: while x is being dragged its velocity is held at zero
+  C.vel = {}; C.ids.forEach(id => { const src = String(spec.equations[id] ?? "").trim(); C.vel[id] = C.ids.includes(src) && src !== id ? [src] : []; });
+  idx.list.forEach(P => { P.tf = []; P.styles = []; P.M = null; P.dash = 0; P.moves = false; });
+  const use = key => { const P = idx.byKey.get(key); if (P && !C.parts.includes(P)) C.parts.push(P); return P; };
+  for (const b of spec.bindings || []) {
+    const P = use(b.part); if (!P) continue;
+    const f = compileExpr(b.expr);
+    if (TF.includes(b.attr)) { P.tf.push({attr: b.attr, f, src: String(b.expr), dir: b.increase_moves, origin: originOf(b.origin, P, idx.byKey), v0: 0, sign: 1}); P.moves = true; }
+    else P.styles.push({attr: b.attr, f, range: b.range || [0, 1], colors: (b.colors || ["#9CC7F0", "#E5533C"]).map(hexRgb)});
+  }
+  C.vectors = (spec.vectors || []).map(v => ({label: v.label, at: Array.isArray(v.at) ? v.at : use(v.at), dx: compileExpr(v.dx), dy: compileExpr(v.dy), color: v.color})).filter(v => v.at);
+  C.trails = (spec.trails || []).map(t => ({P: use(t.part), color: t.color, pts: []})).filter(t => t.P);
+  C.flows = (spec.flows || []).map(fl => { const P = use(fl.along), g = P && P.shapes.find(s => s.getTotalLength && s.getTotalLength() > 20); return g ? {P, g, len: g.getTotalLength(), speed: compileExpr(fl.speed), count: fl.count, color: fl.color, phase: 0} : null; }).filter(Boolean);
+  const meta = {}; [...spec.state, ...(spec.derived || []), ...spec.params].forEach(x => meta[x.id] = x);
+  C.meta = meta;
+  C.plots = (spec.plots || []).map(pl => pl.x ? {title: pl.title, xy: [pl.x, pl.y], data: []} : {title: pl.title, series: pl.series, data: []});
+  C.readouts = (spec.readouts && spec.readouts.length ? spec.readouts : [...C.ids, ...(spec.derived || []).map(d => d.id)]).slice(0, 6);
+  // reference pose: the picture as Espresso drew it. Every transform is measured relative to it.
+  const base = Object.create(null); base.t = 0;
+  spec.params.forEach(p => base[p.id] = spec.drawn?.[p.id] ?? p.value);
+  spec.state.forEach(s => base[s.id] = spec.drawn?.[s.id] ?? s.init);
+  derive(C, base);
+  C.parts.forEach(P => P.tf.forEach(b => { const v = b.f(base), sc = b.attr.startsWith("scale"); b.v0 = Number.isFinite(v) ? v : (sc ? 1 : 0); if (sc && Math.abs(b.v0) < 1e-9) b.v0 = 1; b.sign = signFor(b, P, base, C); }));
+  return C;
+}
+function partMatrix(P, env) {
+  let tx = 0, ty = 0, rot = 0, ro = null, sx = 1, sy = 1, so = null;
+  for (const b of P.tf) {
+    const v = b.f(env); if (!Number.isFinite(v)) continue;
+    if (b.attr === "translateX") tx += b.sign * (v - b.v0);
+    else if (b.attr === "translateY") ty += b.sign * (v - b.v0);
+    else if (b.attr === "rotate") { rot += b.sign * (v - b.v0); ro = b.origin; }
+    else { let k = v / b.v0; k = Math.min(Math.max(k, -40), 40); if (Math.abs(k) < 1e-3) k = 1e-3; so = b.origin; if (b.attr !== "scaleY") sx *= k; if (b.attr !== "scaleX") sy *= k; }
+  }
+  let M = so ? [sx, 0, 0, sy, so[0] - sx * so[0], so[1] - sy * so[1]] : [1, 0, 0, 1, 0, 0];
+  if (ro) { const a = rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); M = mmul([c, s, -s, c, ro[0] - c * ro[0] + s * ro[1], ro[1] - s * ro[0] - c * ro[1]], M); }
+  M[4] += tx; M[5] += ty;
+  return M;
+}
+
+/* ---------- 3. the engine: RK4 with instant events ---------- */
+function derive(C, env) { for (const d of C.derived) { const v = d.f(env); env[d.id] = Number.isFinite(v) ? v : 0; } }
+function rhs(C, env, y, t, out) { for (let i = 0; i < y.length; i++) env[C.ids[i]] = y[i]; env.t = t; derive(C, env); for (let i = 0; i < y.length; i++) out[i] = C.eq[i](env); }
+function stepSim(C, env, h) {
+  const n = C.ids.length, t0 = env.t, y0 = C.ids.map(id => env[id]), y = new Array(n), k1 = new Array(n), k2 = new Array(n), k3 = new Array(n), k4 = new Array(n);
+  rhs(C, env, y0, t0, k1);
+  for (let i = 0; i < n; i++) y[i] = y0[i] + h / 2 * k1[i]; rhs(C, env, y, t0 + h / 2, k2);
+  for (let i = 0; i < n; i++) y[i] = y0[i] + h / 2 * k2[i]; rhs(C, env, y, t0 + h / 2, k3);
+  for (let i = 0; i < n; i++) y[i] = y0[i] + h * k3[i]; rhs(C, env, y, t0 + h, k4);
+  let ok = true;
+  for (let i = 0; i < n; i++) { y[i] = y0[i] + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]); if (!Number.isFinite(y[i])) ok = false; }
+  if (!ok) { for (let i = 0; i < n; i++) env[C.ids[i]] = y0[i]; env.t = t0; derive(C, env); return false; }
+  for (let i = 0; i < n; i++) env[C.ids[i]] = y[i]; env.t = t0 + h; derive(C, env);
+  for (const ev of C.events) {
+    const on = !!ev.when(env);
+    if (on && ev.set.length) { const vals = ev.set.map(([id, f]) => [id, f(env)]); vals.forEach(([id, v]) => { if (Number.isFinite(v)) env[id] = v; }); derive(C, env); }
+    if (on && !ev.was && ev.say) liveSay(ev.say);
+    ev.was = on;
+  }
+  return true;
+}
+function liveSay(text) { const now = performance.now(); if (now - LIVE.lastSay < 6000) return; LIVE.lastSay = now; narrate(text); }
+function resetState(C, env, keep) {
+  env.t = 0; C.spec.state.forEach(s => env[s.id] = keep && Number.isFinite(keep[s.id]) ? keep[s.id] : s.init); derive(C, env);
+  C.events.forEach(ev => ev.was = !!ev.when(env)); C.plots.forEach(pl => { pl.data = []; pl.lo = pl.hi = undefined; }); C.trails.forEach(t => t.pts = []);
+  LIVE.solved = false; LIVE.armed = !!C.check && !C.check(env); LIVE.t0 = performance.now(); showChallenge();
+}
+
+/* ---------- 4. start / stop ---------- */
+async function bringToLife(fresh) {
+  const node = S.nodes[S.cur];
+  if (!node?.svg) return toast("Pick a topic first");
+  if (LIVE.on && !fresh) return stopLive();
+  if (S.busy || LIVE.loading) return toast("Still working…");
+  const svg = currentLayer()?.querySelector("svg"); if (!svg) return;
+  if (LIVE.on) stopLive();
+  const idx = indexParts(svg);
+  if (!idx.list.length) return msgErr("This picture has no separate vector parts to animate. Try a diagram.");
+  if (!node.sim || fresh) {
+    LIVE.loading = true; status("Gemini is working out how it moves…");
+    try {
+      const png = await toPng(node.svg).catch(() => "");
+      node.sim = await api("/api/simulate", {topic: S.topic, title: node.title, narration: node.narration, brief: node.sim_brief || "", key: node.picture_prompt, viewBox: svg.getAttribute("viewBox"), parts: idx.summary, png, fresh: !!fresh});
+    } catch (e) { msgErr("Could not bring it to life: " + e.message); return; }
+    finally { LIVE.loading = false; status(null); }
+  }
+  if (S.cur !== node.id || currentLayer()?.querySelector("svg") !== svg) return;   // the learner moved on meanwhile
+  Object.assign(LIVE, {on: true, node, svg, idx, playing: true, drag: null});
+  vp.classList.add("live"); $("live").hidden = false; $("lifebtn").classList.add("on"); $("lifebtn").lastChild.textContent = "Exit live";
+  try { loadSpec(node.sim); } catch (e) { stopLive(); node.sim = null; return msgErr("The model could not be loaded: " + e.message); }
+  svg.addEventListener("pointerdown", dragStart); svg.addEventListener("pointermove", dragMove);
+  svg.addEventListener("pointerup", dragEnd); svg.addEventListener("pointercancel", dragEnd);
+  msgNote("⚡ “" + (node.sim.title || node.title) + "” is live — drag the highlighted parts, move the sliders, or ask “what if…”");
+  LIVE.last = performance.now(); cancelAnimationFrame(LIVE.raf); LIVE.raf = requestAnimationFrame(liveFrame);
+}
+function loadSpec(spec, opts = {}) {
+  clearVisuals();
+  const C = compileSpec(spec, LIVE.idx), old = LIVE.env, env = Object.create(null);
+  spec.params.forEach(p => env[p.id] = p.value);
+  const keep = opts.keep && old ? Object.assign({}, old, opts.state || {}) : (opts.state || null);
+  LIVE.c = C; LIVE.env = env; resetState(C, env, keep);
+  if (opts.keep && old) env.t = old.t;
+  LIVE.ov = svgEl("g", {class: "lv-ov"}, LIVE.svg);
+  const vb = (LIVE.svg.getAttribute("viewBox") || "0 0 640 480").split(/[\s,]+/).map(Number); LIVE.u = Math.max(vb[2], vb[3]) / 640;
+  C.trails.forEach(t => t.el = svgEl("polyline", {fill: "none", stroke: t.color, "stroke-width": 1.6 * LIVE.u, "stroke-opacity": .55, "stroke-linejoin": "round"}, LIVE.ov));
+  C.flows.forEach(fl => fl.dots = Array.from({length: fl.count}, () => svgEl("circle", {r: 3 * LIVE.u, fill: fl.color}, LIVE.ov)));
+  C.vectors.forEach(v => { v.g = svgEl("g", {}, LIVE.ov); v.line = svgEl("line", {stroke: v.color, "stroke-width": 2.6 * LIVE.u, "stroke-linecap": "round"}, v.g); v.head = svgEl("polygon", {fill: v.color}, v.g);
+    v.text = svgEl("text", {fill: v.color, "font-size": 12 * LIVE.u, "font-weight": 600, "text-anchor": "middle", "paint-order": "stroke", stroke: "#fff", "stroke-width": 3 * LIVE.u}, v.g); v.text.textContent = v.label; });
+  C.parts.forEach(P => { if (P.moves) P.els.forEach(e => e.classList.add("lv-grab")); });
+  buildPanel(C); liveRender(0);
+}
+function clearVisuals() {
+  if (!LIVE.idx) return;
+  LIVE.ov?.remove(); LIVE.ov = null;
+  LIVE.idx.list.forEach(P => {
+    P.els.forEach(e => { e.removeAttribute("transform"); e.classList.remove("lv-grab"); e.style.opacity = ""; });
+    P.followers.forEach(f => f.el.removeAttribute("transform"));
+    P.shapes.forEach(s => { s.style.fill = s.style.stroke = s.style.strokeWidth = s.style.strokeDasharray = s.style.strokeDashoffset = ""; });
+  });
+}
+function stopLive() {
+  if (!LIVE.on) return;
+  cancelAnimationFrame(LIVE.raf); clearVisuals();
+  const svg = LIVE.svg; svg.removeEventListener("pointerdown", dragStart); svg.removeEventListener("pointermove", dragMove);
+  svg.removeEventListener("pointerup", dragEnd); svg.removeEventListener("pointercancel", dragEnd); svg.classList.remove("lv-dragging");
+  Object.assign(LIVE, {on: false, node: null, svg: null, idx: null, c: null, env: null, drag: null});
+  vp.classList.remove("live"); $("live").hidden = true; $("lifebtn").classList.remove("on"); $("lifebtn").lastChild.textContent = "Bring it to life";
+}
+
+/* ---------- 5. the frame: advance, move the parts, draw the plots ---------- */
+function liveFrame(now) {
+  if (!LIVE.on) return;
+  const real = Math.min(0.05, Math.max(0, (now - LIVE.last) / 1000)); LIVE.last = now;
+  const C = LIVE.c, env = LIVE.env, run = LIVE.playing && !LIVE.drag;
+  if (run) advance(real * LIVE.speed * C.ts);
+  liveRender(run ? real * LIVE.speed : 0);
+  LIVE.raf = requestAnimationFrame(liveFrame);
+}
+function advance(simDt) {
+  const C = LIVE.c, env = LIVE.env, n = 16, h = simDt / n;
+  for (let i = 0; i < n; i++) if (!stepSim(C, env, h)) { LIVE.playing = false; resetState(C, env); toast("The numbers ran away, so I restarted the run. Try gentler settings."); break; }
+  for (const pl of C.plots) {
+    if (pl.xy) { pl.data.push([env[pl.xy[0]], env[pl.xy[1]]]); if (pl.data.length > 1500) pl.data.shift(); }
+    else { pl.data.push([env.t, ...pl.series.map(id => env[id])]); const win = 10 * C.ts; while (pl.data.length > 2 && pl.data[0][0] < env.t - win) pl.data.shift(); }
+  }
+  const won = C.check && !LIVE.solved && !!C.check(env);
+  if (C.check && !LIVE.armed && !won) LIVE.armed = true;   // a goal that is already met at the start only counts after it was lost once
+  if (won && LIVE.armed) { LIVE.solved = true; LIVE.solvedIn = (performance.now() - LIVE.t0) / 1000; showChallenge(); toast("Challenge solved!"); liveSay("Challenge solved. Nicely done."); }
+}
+function liveRender(dt) {
+  const C = LIVE.c, env = LIVE.env, u = LIVE.u;
+  for (const P of C.parts) {
+    if (P.moves) {
+      const M = partMatrix(P, env);
+      if (M.every(Number.isFinite)) {
+        P.M = M; const m = "matrix(" + M.map(v => +v.toFixed(4)).join(" ") + ")";
+        P.els.forEach(e => e.setAttribute("transform", m));
+        P.followers.forEach(f => { const q = mapPt(M, f.anchor); f.el.setAttribute("transform", "translate(" + (q[0] - f.anchor[0]).toFixed(2) + " " + (q[1] - f.anchor[1]).toFixed(2) + ")"); });
+      }
+    }
+    for (const b of P.styles) {
+      const v = b.f(env); if (!Number.isFinite(v)) continue;
+      if (b.attr === "opacity") P.els.forEach(e => e.style.opacity = Math.min(Math.max(v, 0), 1));
+      else if (b.attr === "strokeWidth") P.shapes.forEach(s => s.style.strokeWidth = Math.max(v, 0));
+      else if (b.attr === "dashFlow") { P.dash += v * dt; P.shapes.forEach(s => { if ((s.getAttribute("stroke") || "none") === "none") return; s.style.strokeDasharray = 7 * u + " " + 6 * u; s.style.strokeDashoffset = -P.dash; }); }
+      else { const col = mixColors(b.colors, (v - b.range[0]) / (b.range[1] - b.range[0])); P.shapes.forEach(s => { const cur = s.getAttribute(b.attr); if (cur && cur !== "none" || b.attr === "fill" && !cur) s.style[b.attr] = col; }); }
+    }
+  }
+  for (const t of C.trails) {
+    if (dt > 0) { const q = mapPt(t.P.M, t.P.center), l = t.pts[t.pts.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 1.5 * u) { t.pts.push(q); if (t.pts.length > 400) t.pts.shift(); } }
+    t.el.setAttribute("points", t.pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+  }
+  for (const fl of C.flows) {
+    const sp = fl.speed(env); if (Number.isFinite(sp)) fl.phase += sp * dt;
+    fl.dots.forEach((d, i) => { const s = (((fl.phase + i * fl.len / fl.count) % fl.len) + fl.len) % fl.len, q0 = fl.g.getPointAtLength(s), q = mapPt(fl.P.M, [q0.x, q0.y]); d.setAttribute("cx", q[0].toFixed(1)); d.setAttribute("cy", q[1].toFixed(1)); });
+  }
+  for (const v of C.vectors) {
+    const a = Array.isArray(v.at) ? v.at : mapPt(v.at.M, v.at.center), dx = v.dx(env), dy = v.dy(env), len = Math.hypot(dx, dy);
+    if (!Number.isFinite(len) || len < 2 * u) { v.g.setAttribute("visibility", "hidden"); continue; }
+    v.g.setAttribute("visibility", "visible");
+    const k = Math.min(1, 400 * u / len), ex = a[0] + dx * k, ey = a[1] + dy * k, ux = dx / len, uy = dy / len, hs = 8 * u;
+    v.line.setAttribute("x1", a[0]); v.line.setAttribute("y1", a[1]); v.line.setAttribute("x2", ex - ux * hs); v.line.setAttribute("y2", ey - uy * hs);
+    v.head.setAttribute("points", [[ex, ey], [ex - ux * hs * 1.5 - uy * hs * .6, ey - uy * hs * 1.5 + ux * hs * .6], [ex - ux * hs * 1.5 + uy * hs * .6, ey - uy * hs * 1.5 - ux * hs * .6]].map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
+    v.text.setAttribute("x", ex + ux * 14 * u); v.text.setAttribute("y", ey + uy * 14 * u + 4 * u);
+  }
+  if (LIVE.tick++ % 5 === 0) {
+    C.readouts.forEach((id, i) => { const cell = $("lvRead").children[i]; if (cell) cell.lastChild.textContent = fmt(env[id]) + (C.meta[id]?.unit ? " " + C.meta[id].unit : ""); });
+    $("lvTime").textContent = "t = " + fmt(Math.round(env.t * 100) / 100) + " s";
+  }
+  C.plots.forEach(drawPlot);
+}
+function drawPlot(pl) {
+  const cv = pl.cv; if (!cv) return;
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1; if (!W || !H) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 46, R = 8, T = 20, B = 8, C = LIVE.c, d = pl.data;
+  g.font = "11px ui-sans-serif,system-ui,sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#73726C"; g.textAlign = "left"; g.fillText(pl.title, 8, 13);
+  if (!pl.xy && pl.series.length > 1) { let x = W - 8; g.textAlign = "right"; pl.series.slice().reverse().forEach((id, j) => { const i = pl.series.length - 1 - j, name = C.meta[id]?.label || id; g.fillStyle = PALETTE[i % 4]; g.fillText(name, x, 13); x -= g.measureText(name).width + 12; }); }
+  if (d.length < 2) return;
+  let xa, xb, lo = Infinity, hi = -Infinity;
+  if (pl.xy) { xa = Infinity; xb = -Infinity; for (const q of d) { xa = Math.min(xa, q[0]); xb = Math.max(xb, q[0]); lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); } }
+  else { const win = 10 * C.ts; xb = Math.max(d[d.length - 1][0], win); xa = xb - win; for (const q of d) for (let j = 1; j < q.length; j++) { lo = Math.min(lo, q[j]); hi = Math.max(hi, q[j]); } }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+  const padY = (hi - lo) * .1 || Math.abs(hi) * .1 || 1; lo -= padY; hi += padY;
+  pl.lo = pl.lo === undefined ? lo : Math.min(lo, pl.lo + (lo - pl.lo) * .08); pl.hi = pl.hi === undefined ? hi : Math.max(hi, pl.hi + (hi - pl.hi) * .08);
+  if (xb - xa < 1e-12) { xa -= 1; xb += 1; } else if (pl.xy) { const px = (xb - xa) * .08; xa -= px; xb += px; }
+  const X = v => L + (v - xa) / (xb - xa) * (W - L - R), Y = v => T + (pl.hi - v) / (pl.hi - pl.lo) * (H - T - B);
+  g.strokeStyle = "#E6E3D9"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
+  if (pl.lo < 0 && pl.hi > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(W - R, Y(0)); g.stroke(); g.setLineDash([]); }
+  if (pl.xy && xa < 0 && xb > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(0), T); g.lineTo(X(0), H - B); g.stroke(); g.setLineDash([]); }
+  g.fillStyle = "#A3A199"; g.textAlign = "right"; g.font = "10px ui-monospace,Menlo,monospace"; g.fillText(fmt(pl.hi), L - 4, T + 8); g.fillText(fmt(pl.lo), L - 4, H - B);
+  const n = pl.xy ? 1 : pl.series.length; g.lineWidth = 1.8; g.lineJoin = "round";
+  for (let j = 0; j < n; j++) { g.strokeStyle = PALETTE[j % 4]; g.beginPath(); d.forEach((q, i) => { const x = X(q[0]), y = Y(q[j + 1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
+  if (pl.xy) { const q = d[d.length - 1]; g.fillStyle = PALETTE[0]; g.beginPath(); g.arc(X(q[0]), Y(q[1]), 3.5, 0, 7); g.fill(); }
+}
+
+/* ---------- 6. grab a part: the pointer pulls on whichever variable moves that part ---------- */
+function svgPoint(e) { const m = LIVE.svg.getScreenCTM(); if (!m) return null; const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()); return [q.x, q.y]; }
+function partOf(target) { for (let n = target; n && n !== LIVE.svg; n = n.parentNode) { const P = LIVE.c.parts.find(P => P.moves && P.els.includes(n)); if (P) return P; } return null; }
+function sensitivity(P, grab, id, eps) { const env = LIVE.env, v = env[id], a = mapPt(partMatrix(P, env), grab); env[id] = v + eps; derive(LIVE.c, env); const b = mapPt(partMatrix(P, env), grab); env[id] = v; derive(LIVE.c, env); return [(b[0] - a[0]) / eps, (b[1] - a[1]) / eps]; }
+function dragStart(e) {
+  if (e.button || e.target.closest("text.zt")) return;
+  const P = partOf(e.target), q = P && svgPoint(e); if (!q) return;
+  const C = LIVE.c, env = LIVE.env, grab = unmapPt(partMatrix(P, env), q);
+  let best = null;   // prefer a state variable; fall back to a parameter (e.g. dragging a ramp changes its angle)
+  for (const id of C.ids) { const eps = 1e-4 * Math.max(1, Math.abs(env[id])), J = sensitivity(P, grab, id, eps), s = Math.hypot(J[0], J[1]); if (Number.isFinite(s) && s > 1e-6 && (!best || s > best.s)) best = {id, eps, s}; }
+  if (!best) for (const p of C.spec.params) { const eps = (p.max - p.min) * 1e-4, J = sensitivity(P, grab, p.id, eps), s = Math.hypot(J[0], J[1]) * (p.max - p.min); if (Number.isFinite(s) && s > 1e-3 && (!best || s > best.s)) best = {id: p.id, eps, s, param: p}; }
+  if (!best) return;
+  e.preventDefault(); LIVE.svg.setPointerCapture(e.pointerId); LIVE.svg.classList.add("lv-dragging");
+  LIVE.drag = {P, grab, ...best};
+}
+function dragMove(e) {
+  const D = LIVE.drag; if (!D) return; const q = svgPoint(e); if (!q) return;
+  const C = LIVE.c, env = LIVE.env;
+  for (let k = 0; k < 4; k++) {   // a few Newton steps along the variable that moves this part
+    const cur = mapPt(partMatrix(D.P, env), D.grab), J = sensitivity(D.P, D.grab, D.id, D.eps), jj = J[0] * J[0] + J[1] * J[1];
+    if (!(jj > 1e-12)) break;
+    let v = env[D.id] + ((q[0] - cur[0]) * J[0] + (q[1] - cur[1]) * J[1]) / jj;
+    if (D.param) v = Math.min(Math.max(v, D.param.min), D.param.max);
+    if (!Number.isFinite(v)) break;
+    env[D.id] = v;
+  }
+  if (D.param) C.sync[D.id]?.(); else C.vel[D.id].forEach(v => env[v] = 0);
+  derive(C, env);
+}
+function dragEnd() { if (!LIVE.drag) return; LIVE.drag = null; LIVE.svg?.classList.remove("lv-dragging"); LIVE.c?.events.forEach(ev => ev.was = !!ev.when(LIVE.env)); }
+
+/* ---------- 7. the control panel ---------- */
+function buildPanel(C) {
+  const spec = C.spec, env = LIVE.env;
+  $("lvTitle").textContent = spec.title || LIVE.node.title; $("lvExplain").textContent = spec.explain || "";
+  const pb = $("lvParams"); pb.innerHTML = "";
+  spec.params.forEach(p => {
+    const row = el("label", "lv-p", '<span></span><output></output><input type="range">'), out = row.querySelector("output"), inp = row.querySelector("input");
+    row.querySelector("span").textContent = p.label; inp.min = p.min; inp.max = p.max; inp.step = (p.max - p.min) / 400; inp.value = env[p.id];
+    const show = () => out.textContent = fmt(env[p.id]) + (p.unit ? " " + p.unit : "");
+    inp.oninput = () => { env[p.id] = parseFloat(inp.value); show(); derive(C, env); };
+    C.sync[p.id] = () => { inp.value = env[p.id]; show(); }; show(); pb.appendChild(row);
+  });
+  const rd = $("lvRead"); rd.innerHTML = "";
+  C.readouts.forEach(id => { const d = el("div", "", "<small></small><b></b>"); d.firstChild.textContent = C.meta[id]?.label || id; rd.appendChild(d); });
+  showChallenge();
+  const wb = $("lvWhat"); wb.innerHTML = ""; $("lvWhatCap").hidden = !(spec.what_if || []).length;
+  (spec.what_if || []).forEach(w => { const b = el("button"); b.textContent = w; b.onclick = () => { msgUser(w); whatIf(w); }; wb.appendChild(b); });
+  const pp = $("lvPlots"); pp.innerHTML = "";
+  C.plots.forEach(pl => { const box = el("div", "lv-plot"); pl.cv = document.createElement("canvas"); box.appendChild(pl.cv); pp.appendChild(box); });
+  const grab = C.parts.filter(P => P.moves).map(P => P.label || P.name || P.key).slice(0, 3);
+  $("lvTip").textContent = grab.length ? "Grab and drag: " + grab.join(", ") : "";
+  $("lvPlay").innerHTML = LIVE.playing ? PAUSE_ICON : PLAY_ICON;
+}
+function showChallenge() {
+  const ch = LIVE.c?.spec.challenge, box = $("lvChal"); box.hidden = !ch; if (!ch) return;
+  box.classList.toggle("done", !!LIVE.solved);
+  box.firstChild.textContent = LIVE.solved ? "✓ Challenge solved in " + LIVE.solvedIn.toFixed(1) + " s" : "Challenge";
+  box.lastChild.textContent = ch.goal;
+}
+function setPlaying(on) { LIVE.playing = on; $("lvPlay").innerHTML = on ? PAUSE_ICON : PLAY_ICON; }
+$("lvPlay").onclick = () => setPlaying(!LIVE.playing);
+$("lvStep").onclick = () => { if (!LIVE.on) return; setPlaying(false); advance(LIVE.c.ts / 30); };
+$("lvReset").onclick = () => { if (!LIVE.on) return; resetState(LIVE.c, LIVE.env); setPlaying(true); };
+$("lvResetAll").onclick = () => { if (!LIVE.on) return; LIVE.c.spec.params.forEach(p => { LIVE.env[p.id] = p.value; LIVE.c.sync[p.id]?.(); }); resetState(LIVE.c, LIVE.env); setPlaying(true); };
+$("lvRegen").onclick = () => bringToLife(true);
+$("lifebtn").onclick = () => bringToLife();
+document.querySelectorAll("#lvSpeed button").forEach(b => b.onclick = () => { LIVE.speed = parseFloat(b.dataset.s); document.querySelectorAll("#lvSpeed button").forEach(x => x.classList.toggle("on", x === b)); });
+document.addEventListener("keydown", e => { if (e.code === "Space" && LIVE.on && !/^(INPUT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); setPlaying(!LIVE.playing); } });
+
+/* ---------- 8. “what if…”: Gemini changes the running experiment ---------- */
+async function whatIf(question) {
+  const node = LIVE.node; if (!node || LIVE.loading) return toast("Still working…");
+  LIVE.loading = true; status("Thinking about “what if”…"); const typing = msgTyping();
+  try {
+    const values = {}; LIVE.c.ids.forEach(id => values[id] = LIVE.env[id]); LIVE.c.spec.params.forEach(p => values[p.id] = LIVE.env[p.id]);
+    const live = Object.assign({}, node.sim, {params: node.sim.params.map(p => Object.assign({}, p, {value: LIVE.env[p.id]}))});   // keep what the learner set on the sliders
+    const r = await api("/api/whatif", {topic: S.topic, title: node.title, question, spec: live, parts: LIVE.idx.list.map(P => P.key), values});
+    const card = el("div", "card", '<div class="h"><span class="k">⚡</span>What if</div><div class="n"></div>'); card.querySelector(".n").textContent = r.say; typing.replaceWith(card); msgs.scrollTop = msgs.scrollHeight;
+    if (LIVE.on && LIVE.node === node) { node.sim = r.spec; loadSpec(r.spec, {keep: !r.restart, state: r.state}); setPlaying(true); }
+    narrate(r.say);
+  } catch (e) { typing.remove(); msgErr("Could not change the experiment: " + e.message); }
+  finally { LIVE.loading = false; status(null); }
+}
+
+/* ---------- 9. experiments designed by Gemini ---------- */
+const LABS = ["a simple pendulum", "a mass bouncing on a spring", "a block sliding down an incline", "a cannonball fired from a cliff", "a ball bouncing on the floor", "a see-saw with two weights"];
+async function goExperiment(idea) {
+  idea = idea.trim(); if (!idea) return;
+  if (S.busy || LIVE.loading) return toast("Still working…");
+  if (LIVE.on) stopLive();
+  if (!S.topic) { S.topic = idea; S.nodes = {}; S.order = []; S.cur = null; msgs.innerHTML = ""; msgNote("Experiment: " + idea); renderTree(); }
+  const parent = S.nodes[S.cur] || null, ckey = "experiment:" + idea.toLowerCase();
+  if (parent?.children[ckey]) { navigate(parent.children[ckey]); return bringToLife(); }
+  S.busy = true; stopSpeak(); if (parent) holdZoom();
+  status("Gemini is designing the experiment…"); const typing = msgTyping(); let node = null;
+  try {
+    const lvl = await api("/api/experiment", {topic: S.topic, path: titles(parent), idea});
+    node = Object.assign({id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: "experiment"}, lvl);
+    S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+    msgLevel(node, typing); narrate(node.narration);
+    status(`Espresso is drawing “${node.title}”…`);
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
+    node.svg = d.svg; $("start").classList.add("gone"); reveal(node, "in");
+  } catch (e) { typing.remove(); msgErr("Could not build the experiment: " + e.message); releaseZoom(); stopSpeak(); node = null; }
+  finally { S.busy = false; status(null); }
+  if (node?.svg) setTimeout(() => { if (S.cur === node.id) bringToLife(); }, 1300);   // wait for the zoom-in to settle, then start it
+}
+async function askExperiments() {
+  if (S.busy) return toast("Still drawing…");
+  const node = S.nodes[S.cur] || null, typing = msgTyping(); let opts;
+  try { opts = (await api("/api/experiments", {topic: S.topic || "", path: titles(node)})).options; }
+  catch (e) { typing.remove(); return msgErr("Could not get experiments: " + e.message); }
+  typing.remove();
+  if (!opts.length) return msgNote("No experiment ideas this time. Describe one yourself: “experiment: …”");
+  const box = push(el("div", "opts"));
+  opts.forEach(o => {
+    const b = el("button", "opt", `<span class="ic">${icon("flask")}</span><div><b></b><span></span></div>`);
+    b.querySelector("b").textContent = o.title; b.querySelector("span:last-child").textContent = o.teaser;
+    b.onclick = () => { msgUser("🧪 " + o.title); goExperiment(o.idea); };
+    box.appendChild(b);
+  });
+  msgs.scrollTop = msgs.scrollHeight;
+}
+LABS.forEach(x => { const b = el("button", "chip lab"); b.textContent = "🧪 " + x; b.onclick = () => goExperiment(x); $("labs").appendChild(b); });
+"""
+
+for _mark, _code in (("/*@@LIVE_CSS@@*/", LIVE_CSS), ("<!--@@LIVE_HTML@@-->", LIVE_HTML), ("/*@@LIVE_JS@@*/", LIVE_JS)):
+    assert _mark in PAGE, _mark
+    PAGE = PAGE.replace(_mark, _code)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -881,7 +2103,8 @@ def main():
     url = f"http://localhost:{server.server_address[1]}"
     print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash')}   "
           f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
-    webbrowser.open(url)
+    if not os.environ.get("DEEPZOOM_NO_BROWSER"):
+        webbrowser.open(url)
     server.serve_forever()
 
 

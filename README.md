@@ -1,12 +1,60 @@
-# Deep Zoom
+# Deep Zoom LIVE
 
-Explore any topic by zooming deeper, one picture at a time. Built at Big Berlin Hack (F13 track).
+*Every textbook picture is frozen. We unfroze them.*
+
+Explore any topic by zooming deeper, one picture at a time — and bring any picture to life as a running,
+interactive simulation. Built at Big Berlin Hack (F13 track).
 
 - **F13 Espresso** draws every level as labelled vector art (drawings, textbook diagrams, charts, maps).
-- **Gemini** plans each level, writes the narration and an exact picture prompt, gives 3 fixed directions per level, and fact-checks every finished picture.
+- **Gemini** plans each level, writes the narration and an exact picture prompt, fact-checks every finished picture,
+  and — in LIVE mode — turns the picture into a mathematical model and changes it when you ask "what if…".
 - **Gradium** narrates (falls back to the browser voice without a key); narration is shown as subtitles.
 
-Click any label to zoom into it, type `zoom in` for the level's 3 directions, `zoom out` to go back, or ask a question — every answer is a new picture. The **Journey** tab shows the whole exploration as a tree; click any node to jump back.
+## Explore
+
+Click any label to zoom into it, type `zoom in` for the level's 3 directions, `zoom out` to go back, or ask a
+question — every answer is a new picture. The **Journey** tab shows the whole exploration as a tree; click any node
+to jump back.
+
+## LIVE: the picture starts to move
+
+Press **⚡ Bring it to life** on any level. The static Espresso diagram becomes a PhET-style simulation that runs on
+the picture's own vector parts:
+
+- **Grab things.** Drag the pendulum bob, pull the mass on the spring, push the block up the ramp, then let go.
+- **Sliders** for the physical parameters (gravity, stiffness, damping, friction …) with units.
+- **Live plots** (time series and phase portraits), live readouts (period, energy, force …), force arrows and trails.
+- **Ask "what if…"** in the chat or by voice: *"what if we were on the Moon?"*, *"add air drag"*, *"make the spring
+  twice as stiff"*. Gemini changes the running experiment and explains what you now see.
+- **Challenges**: each experiment comes with a goal the engine checks automatically.
+
+### Experiments designed by AI
+
+Type `experiment: a cannonball fired from a cliff` (or pick one on the start screen, or press **🧪 experiments** for
+three ideas that fit the current level). Gemini designs the setup, Espresso draws it, Gemini models it, and about
+20 seconds later you are dragging it around.
+
+### How it works
+
+```
+Espresso SVG (drawn once)
+   │ browser: index the named parts  (<g data-part="bob">, shape comments) → geometry in SVG units
+   ▼
+POST /api/simulate {parts, viewBox, PNG}  →  Gemini  →  SimSpec (JSON)  →  validated on the server
+   ▼
+browser: RK4 integrator → bindings move/rotate/scale/recolour the SVG parts → plots, arrows, trails
+```
+
+- A **SimSpec** is data, not code: state variables, parameters, ODEs, instant events (bounces, stops), and bindings
+  from the model to the picture's parts (`translateX/Y`, `rotate`, `scale`, `opacity`, `fill`, `dashFlow`, flows of
+  particles along a path).
+- Expressions are parsed by a small whitelisted evaluator, identical on the server (validation) and in the browser
+  (execution). There is **no `eval` / `new Function`** anywhere; model output can only name declared variables and a
+  fixed list of math functions. An invalid SimSpec is sent back to Gemini once with the error, then trimmed.
+- The pose Espresso drew is the reference pose, and Gemini only states the on-screen direction in which a part moves
+  when its quantity grows; the engine derives the sign. That keeps y-down / clockwise mistakes out of the picture.
+- Dragging is generic: the pointer pulls on whichever state variable (or parameter) moves the grabbed part.
+- Espresso is called **once per scene**; all motion is client-side at 60 fps. SVG and SimSpec are cached on disk.
 
 ## Run
 
@@ -24,7 +72,11 @@ GEMINI_API_KEY=...
 GRADIUM_API_KEY=...      # optional
 ```
 
-Optional: `GEMINI_MODEL` (default `gemini-3.8-flash`), `GRADIUM_VOICE_ID`, `PORT` (default 8020).
+Optional: `GEMINI_MODEL` (default `gemini-3.8-flash`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
+for the interactive LIVE requests), `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
+a browser tab on start).
+
+Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
 
 ## Other tools
 

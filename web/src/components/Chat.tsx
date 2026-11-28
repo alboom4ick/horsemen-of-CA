@@ -5,17 +5,25 @@ import {goExperiment} from "../live/liveController";
 import type {Direction} from "../lib/types";
 import {msgUser, toast, useStore, type Msg} from "../store/store";
 import {Icon} from "./Icon";
+import {History} from "./History";
 
 const QUICK: [string, string][] = [["zoom in", "zoom in"], ["zoom out", "zoom out"], ["⚡ bring it to life", "bring it to life"], ["🧪 experiments", "experiments"], ["why is this important?", "Why is this important?"]];
 
 export function Chat() {
   const messages = useStore(s => s.messages), model = useStore(s => s.model), gradium = useStore(s => s.gradium);
+  const histOpen = useStore(s => s.historyOpen), nChats = useStore(s => s.sessions.length), topic = useStore(s => s.topic);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; }, [messages]);
+  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; }, [messages, histOpen]);
   return (
     <aside>
-      <div className="chead">Guide<span className="sp" /><small>{model ? (gradium ? "Gradium voice · " : "browser voice · ") + model : ""}</small></div>
-      <div id="msgs" ref={box}>{messages.map(m => <Message key={m.id} m={m} />)}</div>
+      <div className="chead">
+        <span className="ctitle" title={model ? (gradium ? "Gradium voice · " : "browser voice · ") + model : ""}>{histOpen ? "Chats" : topic || "Guide"}</span>
+        <span className="sp" />
+        <button className={"hbtn" + (histOpen ? " on" : "")} title="Chat history: switch between topics and experiments" onClick={() => useStore.setState({historyOpen: !histOpen})}>
+          {histOpen ? <>← Back to chat</> : <><Icon name="journey" />Chats {nChats > 0 && <small>{nChats}</small>}</>}
+        </button>
+      </div>
+      {histOpen ? <History /> : <div id="msgs" ref={box}>{messages.map(m => <Message key={m.id} m={m} />)}</div>}
       <div className="qhelp">{QUICK.map(([label, q]) => <button key={q} onClick={() => send(q)}>{label}</button>)}</div>
       <Composer />
     </aside>

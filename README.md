@@ -113,6 +113,7 @@ Where things are:
 | `web/src/engine/` | Imperative engines on the SVG: `stage.ts` (layers, zoom animations), `parts.ts` (label ↔ part), `narrator.ts` (voice, subtitles, player) |
 | `web/src/live/` | LIVE simulation: `expr.ts` (safe formula parser), `indexParts.ts`, `model.ts` (SimSpec, RK4), `engine.ts` (frames, drag, plots), `liveController.ts` |
 | `web/src/store/store.ts` | App state (nodes, chat messages, status, player, live) |
+| `web/src/app/sessions.ts`, `web/src/lib/db.ts` | Chat history: every topic and experiment is a chat, saved in the browser (IndexedDB) |
 | `web/src/lib/` | API client, types, helpers |
 | `web/src/styles/` | CSS, carried over 1:1 from the original page |
 

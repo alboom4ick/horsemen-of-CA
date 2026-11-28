@@ -2,6 +2,7 @@
 // the controller and engines read/write it with useStore.getState() / setState().
 import {create} from "zustand";
 import type {Direction, ExperimentOption, LevelNode} from "../lib/types";
+import type {SessionMeta} from "../app/sessions";
 
 export type Msg =
   | {id: number; t: "user" | "note" | "err" | "whatif"; text: string}
@@ -42,6 +43,9 @@ export interface AppState {
   sub: {text: string; n: number} | null;   // current subtitle
   player: {visible: boolean; playing: boolean; ended: boolean; rate: number; ticks: number[]};
   live: {on: boolean; loading: boolean; playing: boolean; speed: number; ui: LiveUi | null};
+  sessionId: string | null;     // the chat on screen (null until a topic or experiment starts)
+  sessions: SessionMeta[];      // chat history, newest first
+  historyOpen: boolean;
 }
 
 let msgSeq = 0;
@@ -52,6 +56,7 @@ export const useStore = create<AppState>(() => ({
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},
+  sessionId: null, sessions: [], historyOpen: false,
 }));
 
 const set = useStore.setState, get = useStore.getState;
@@ -65,6 +70,8 @@ export function addMsg(m: NewMsg): number {
 export function replaceMsg(id: number, m: NewMsg) {
   set(s => ({messages: s.messages.map(x => (x.id === id ? ({...m, id} as Msg) : x))}));
 }
+/** After loading a saved chat, new message ids must not collide with the loaded ones. */
+export function syncMsgSeq(messages: Msg[]) { msgSeq = Math.max(msgSeq, ...messages.map(m => m.id), 0); }
 export function removeMsg(id: number) { set(s => ({messages: s.messages.filter(x => x.id !== id)})); }
 export const msgUser = (text: string) => addMsg({t: "user", text});
 export const msgNote = (text: string) => addMsg({t: "note", text});

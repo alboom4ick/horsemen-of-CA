@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import {welcome, zoomOut} from "./app/controller";
+import {flushSave, loadHistory, startAutosave} from "./app/sessions";
 import {hasNarration, stepN, toggleN} from "./engine/narrator";
 import {api} from "./lib/api";
 import {LIVE, setPlaying} from "./live/engine";
@@ -14,6 +15,11 @@ export function App() {
   useEffect(() => {
     welcome();
     api.config().then(c => useStore.setState({gradium: c.gradium, model: c.model})).catch(() => {});
+    loadHistory();
+    const stop = startAutosave();
+    const leave = () => { flushSave(); };
+    window.addEventListener("pagehide", leave);
+    return () => { stop(); window.removeEventListener("pagehide", leave); };
   }, []);
   useShortcuts();
   return (

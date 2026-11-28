@@ -11,6 +11,7 @@ import {
 import {narrate, prepareVoice, stopSpeak} from "../engine/narrator";
 import {clearLayers, holdZoom, holdZoomOut, releaseZoom, reveal, revealOut, stageHooks, swapPicture} from "../engine/stage";
 import {askExperiments, bringToLife, goExperiment, isLiveOn, stopLive, whatIf} from "../live/liveController";
+import {beginSession, flushSave} from "./sessions";
 
 const get = useStore.getState, set = useStore.setState;
 
@@ -184,9 +185,13 @@ async function goWider(rootId: string, value: string) {
 }
 
 /* ---------- topics, input routing, restart ---------- */
-export function startTopic(topic: string) {
+/** A new topic is a new chat; the one on screen stays in the history. */
+export async function startTopic(topic: string) {
   topic = topic.trim(); if (!topic) return;
-  set({topic, nodes: {}, order: [], cur: null, messages: []});
+  if (get().busy) return toast("Still drawing…");
+  stopLive();
+  await beginSession();
+  set({topic, nodes: {}, order: [], cur: null, messages: [], historyOpen: false});
   msgNote("Topic: " + topic); msgUser(topic);
   go({type: "start", value: topic});
 }
@@ -197,7 +202,7 @@ export function send(text: string) {
   const ex = text.match(/^\s*(?:experiment|simulate|simulation|lab)\s*[:\-—]?\s+(.{3,})$/i);
   if (ex && !/^(it|this)\b/i.test(ex[1])) { msgUser(text); return void goExperiment(ex[1]); }
   if (/^\s*(experiments?|suggest (an )?experiments?|lab)\s*[.!?]?\s*$/i.test(text)) { msgUser(text); return void askExperiments(); }
-  if (!get().topic) return startTopic(text);
+  if (!get().topic) return void startTopic(text);
   if (/^\s*(zoom( in)?|zoom deeper|go deeper|deeper|dive( in)?|more|options|where next\??)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return void askOptions(); }
   if (/^\s*(zoom out|back|go back|up)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return zoomOut(); }
   if (/^\s*(bring (it|this) to life|make (it|this) (move|live|alive)|animate( it| this)?|simulate (it|this)|go live|live|stop|exit live)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return void bringToLife(); }
@@ -205,10 +210,12 @@ export function send(text: string) {
   msgUser(text); go({type: "question", value: text});
 }
 
-export function restart() {
+/** "New topic": the current chat is kept in the history, the start screen comes back. */
+export async function restart() {
   if (get().busy) return toast("Still drawing…");
+  await flushSave();
   stopLive(); stopSpeak(); clearLayers();
-  set({topic: null, cur: null, nodes: {}, order: [], messages: [], started: false});
+  set({sessionId: null, topic: null, cur: null, nodes: {}, order: [], messages: [], started: false, historyOpen: false});
   welcome();
 }
 export function welcome() { msgNote("Pick a topic to start. I’ll draw it, tell its story, and you decide where to zoom next."); }

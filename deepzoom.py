@@ -301,7 +301,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .crumbs button.cur{color:var(--text);font-weight:500}
 .crumbs .sep{color:var(--faint)}
 .top .sp{flex:1}
-.tbtn{display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
+.tbtn{flex:none;white-space:nowrap;display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
 .tbtn:hover{color:var(--text);border-color:var(--faint)}
 .tbtn:disabled{opacity:.4;cursor:default}
 .tbtn.on{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
@@ -401,17 +401,49 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .lvl .r b{font:500 15px var(--serif);flex:1}
 .lvl .r small{color:var(--faint);font-size:12px}
 .opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
-/* journey tree */
-#tree{flex:1;overflow:auto;padding:14px 12px}
-#tree ul{list-style:none;margin:0;padding-left:16px;border-left:1px solid var(--border);margin-left:10px}
-#tree>ul{padding-left:0;border:0;margin-left:0}
-#tree li{margin:2px 0}
-#tree .tn{display:flex;align-items:center;gap:7px;width:100%;border:0;background:transparent;padding:5px 8px;border-radius:8px;text-align:left;color:var(--muted)}
-#tree .tn:hover{background:var(--hover);color:var(--text)}
-#tree .tn.onpath{color:var(--text)}
-#tree .tn.cur{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent-2);font-weight:500}
-#tree .tn .via{font:11px var(--mono);color:var(--faint);margin-left:auto}
-#tree .empty{color:var(--faint);text-align:center;margin-top:30px;font-size:13px}
+/* journey map — node editor look (DaVinci Resolve) */
+#journey{flex:none;height:min(38vh,330px);margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#1c1c1e;border:1px solid #2c2c2f;display:flex;flex-direction:column;transition:height .3s ease,margin .3s,opacity .3s;box-shadow:var(--shadow)}
+body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
+.jhead{height:34px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px 0 14px;background:#242426;border-bottom:1px solid #303033;color:#c9c9cc;font-size:12px}
+.jhead b{color:#ececef;font-weight:600;letter-spacing:.02em}
+.jhead .jsub{color:#77777c;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
+.jhead .leg{display:flex;align-items:center;gap:5px;color:#8e8e93}
+.jhead .leg i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.l-part,.edge.via-part{--c:#E8955E}.l-option,.edge.via-option{--c:#5FB3D9}.l-question,.edge.via-question{--c:#B48BE0}
+.jhead .leg i{background:var(--c)}
+.jhead .sp{flex:1}
+#gcount{color:#77777c;font-family:var(--mono);font-size:11px}
+.jhead button{border:1px solid #3a3a3e;background:#2c2c2f;color:#c9c9cc;border-radius:6px;padding:2px 10px;font-size:12px}
+.jhead button:hover{background:#38383c;color:#fff}
+#gview{position:relative;flex:1;overflow:hidden;cursor:grab;background-color:#1c1c1e;background-image:radial-gradient(#323236 1px,transparent 1px);background-size:18px 18px}
+#gview.grab{cursor:grabbing}
+#gworld{position:absolute;left:0;top:0;transform-origin:0 0}
+#gempty{position:absolute;inset:0;display:grid;place-items:center;color:#6b6b70;font-size:13px;pointer-events:none}
+.gedges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.edge{fill:none;stroke:var(--c,#888);stroke-width:2;opacity:.45}
+.edge.onpath{opacity:1;stroke-width:2.6}
+.edge.pending{stroke-dasharray:6 5;animation:dash 1s linear infinite;opacity:.9}
+@keyframes dash{to{stroke-dashoffset:-22}}
+.gn{position:absolute;width:172px;height:132px;background:#2a2a2d;border:1px solid #3c3c40;border-radius:8px;color:#d8d8dc;cursor:pointer;display:flex;flex-direction:column;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:border-color .15s,box-shadow .15s}
+.gn:hover{border-color:#6a6a70}
+.gn.onpath{border-color:#55555b}
+.gn.cur{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent),0 4px 14px rgba(0,0,0,.5)}
+.gn.pending{border-style:dashed;cursor:default}
+.gn .port{position:absolute;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#1c1c1e;border:2px solid #8a8a90}
+.gn .port.in{left:-5.5px}.gn .port.out{right:-5.5px}
+.gn.cur .port{border-color:var(--accent)}
+.gh{display:flex;align-items:center;gap:6px;padding:5px 8px 4px;font-size:11.5px;min-width:0}
+.gh .num{font:600 10.5px var(--mono);color:#1c1c1e;background:#a8a8ae;border-radius:3px;padding:0 4px}
+.gn.cur .gh .num{background:var(--accent);color:#fff}
+.gh .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gh .vok{color:#7cc77a}.gh .vwarn{color:#e3a84f}
+.gthumb{flex:1;margin:0 6px;border-radius:4px;background:#f6f5f1;overflow:hidden;display:grid;place-items:center;min-height:0}
+.gthumb img{width:100%;height:100%;object-fit:contain;display:block}
+.gn.pending .gthumb{background:#232326}
+.gwait{color:#8a8a90;font-size:11.5px;animation:bl 1.2s infinite}
+.gf{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 5px;font:10.5px var(--mono);color:#8a8a90}
+.gf .via{color:var(--c,#8a8a90)}
+.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-start{--c:#c9c9cc}
 @media (max-width:900px){aside{width:330px}}
 </style></head>
 <body>
@@ -421,6 +453,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
     <nav class="crumbs" id="crumbs"></nav>
     <span class="sp"></span>
     <button class="tbtn" id="back" disabled title="Zoom out to the previous level"><svg class="i" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M7.5 10.5h6"/></svg>Zoom out</button>
+    <button class="tbtn on" id="journeyBtn" title="Show or hide the journey map"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1"/><rect x="15" y="4" width="6" height="5" rx="1"/><rect x="15" y="15" width="6" height="5" rx="1"/><path d="M9 6.5h6M12 6.5v11h3"/></svg>Journey</button>
     <button class="tbtn on" id="sound" title="Narration on/off"><svg class="i" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span>Voice</span></button>
     <button class="tbtn" id="restart" title="New topic"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New topic</button>
   </div>
@@ -437,12 +470,20 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
     <div class="hint" id="hint"></div>
     <div class="kindtag" id="kindtag" hidden></div>
   </div>
+  <div id="journey">
+    <div class="jhead">
+      <b>Journey</b><span class="jsub">node map</span>
+      <span class="leg"><i class="l-part"></i>label</span><span class="leg"><i class="l-option"></i>zoom in</span><span class="leg"><i class="l-question"></i>question</span>
+      <span class="sp"></span><span id="gcount"></span>
+      <button id="gfit" title="Fit all nodes">Fit</button><button id="gclose" title="Hide">▾</button>
+    </div>
+    <div id="gview"><div id="gworld"></div><div id="gempty">Your journey will grow here — every picture becomes a node.</div></div>
+  </div>
 </section>
 
 <aside>
-  <div class="chead"><div class="tabs"><button class="on" data-tab="msgs">Chat</button><button data-tab="tree">Journey</button></div><span class="sp"></span><small id="model"></small></div>
+  <div class="chead">Guide<span class="sp"></span><small id="model"></small></div>
   <div id="msgs"></div>
-  <div id="tree" hidden></div>
   <div class="qhelp" id="qhelp"><button data-q="zoom in">zoom in</button><button data-q="zoom out">zoom out</button><button data-q="Why is this important?">why is this important?</button></div>
   <form class="composer" id="chatform">
     <input id="ta" placeholder="Ask anything, or type “zoom in”…" autocomplete="off">
@@ -528,6 +569,7 @@ function setVerify(node) {
     }
   });
   if (node.id === S.cur) kindTag(node);
+  renderGraph();
 }
 function kindTag(node) {
   const kt = $("kindtag"); kt.hidden = false;
@@ -536,33 +578,89 @@ function kindTag(node) {
   kt.innerHTML = `${node.picture_kind} · Espresso${mark}`;
 }
 
-/* ---------- journey tree ---------- */
-function renderTree() {
-  const t = $("tree"); t.innerHTML = "";
-  const roots = S.order.map(id => S.nodes[id]).filter(n => !n.parent);
-  if (!roots.length) { t.innerHTML = '<div class="empty">Your journey will grow here.<br>Every level you visit becomes a branch.</div>'; return; }
-  const path = new Set(chain(S.nodes[S.cur]).map(n => n.id));
-  const build = parentId => {
-    const ul = el("ul");
-    S.order.map(id => S.nodes[id]).filter(n => n.parent === parentId).forEach(n => {
-      const li = el("li");
-      const b = el("button", "tn" + (n.id === S.cur ? " cur" : path.has(n.id) ? " onpath" : ""), icon(n.picture_kind));
-      b.appendChild(document.createTextNode(n.title));
-      if (VIA[n.via]) b.appendChild(el("span", "via", VIA[n.via]));
-      b.onclick = () => { if (n.id !== S.cur && n.svg) navigate(n.id); };
-      li.appendChild(b);
-      if (S.order.some(id => S.nodes[id].parent === n.id)) li.appendChild(build(n.id));
-      ul.appendChild(li);
-    });
-    return ul;
+/* ---------- journey map: a node editor in the style of DaVinci Resolve ---------- */
+// Tidy tree left -> right: depth is the column, leaves take rows, a parent sits in the middle of its children.
+const G = {k: 0.85, tx: 30, ty: 30, open: true, userMovedAt: 0};
+const NW = 172, NH = 132, GX = 64, GY = 22;
+function layout() {
+  const kids = id => S.order.filter(x => S.nodes[x].parent === id);
+  const pos = {}; let row = 0;
+  const place = (id, depth) => {
+    const k = kids(id);
+    if (!k.length) pos[id] = {c: depth, r: row++};
+    else { k.forEach(c => place(c, depth + 1)); const rs = k.map(c => pos[c].r); pos[id] = {c: depth, r: (Math.min(...rs) + Math.max(...rs)) / 2}; }
   };
-  t.appendChild(build(null));
+  kids(null).forEach(r => place(r, 0));
+  for (const id in pos) { pos[id].x = pos[id].c * (NW + GX); pos[id].y = pos[id].r * (NH + GY); }
+  return pos;
 }
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
-  $("msgs").hidden = b.dataset.tab !== "msgs"; $("tree").hidden = b.dataset.tab !== "tree";
-  if (b.dataset.tab === "tree") renderTree();
-});
+function svgThumb(svg) { return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); }
+function renderTree() { renderGraph(); }
+function renderGraph() {
+  const world = $("gworld"); if (!world) return;
+  const pos = layout(), ids = Object.keys(pos);
+  $("gempty").hidden = ids.length > 0;
+  $("gcount").textContent = ids.length ? `${ids.length} node${ids.length > 1 ? "s" : ""}` : "";
+  const path = new Set(chain(S.nodes[S.cur]).map(n => n.id));
+  let maxX = 0, maxY = 0; ids.forEach(id => { maxX = Math.max(maxX, pos[id].x + NW); maxY = Math.max(maxY, pos[id].y + NH); });
+  let edges = "";
+  ids.forEach(id => {
+    const n = S.nodes[id]; if (!n.parent || !pos[n.parent]) return;
+    const a = pos[n.parent], b = pos[id];
+    const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, dx = Math.max(30, (x2 - x1) / 2);
+    edges += `<path class="edge via-${n.via}${path.has(id) ? " onpath" : ""}${n.state !== "done" ? " pending" : ""}" d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/>`;
+  });
+  world.innerHTML = `<svg class="gedges" width="${maxX + 40}" height="${maxY + 40}">${edges}</svg>`;
+  ids.forEach((id, i) => {
+    const n = S.nodes[id], p = pos[id];
+    const num = String(S.order.indexOf(id) + 1).padStart(2, "0");
+    const cls = "gn" + (id === S.cur ? " cur" : path.has(id) ? " onpath" : "") + (n.state !== "done" ? " pending" : "");
+    const d = el("div", cls); d.style.left = p.x + "px"; d.style.top = p.y + "px";
+    const v = n.verify, chk = v && v !== "pending" ? (v.ok ? '<span class="vok" title="Fact-checked by Gemini">✓</span>' : '<span class="vwarn" title="Gemini flagged issues">⚠</span>') : "";
+    d.innerHTML = `<i class="port in"></i><i class="port out"></i>
+      <div class="gh"><span class="num">${num}</span><span class="t"></span>${chk}</div>
+      <div class="gthumb">${n.svg ? `<img alt="" src="${svgThumb(n.svg)}">` : `<span class="gwait">${n.state === "planning" ? "Planning…" : "Drawing…"}</span>`}</div>
+      <div class="gf"><span class="via via-${n.via}">${n.via === "start" ? "topic" : VIA[n.via]}</span><span class="kind">${n.picture_kind || ""}</span></div>`;
+    d.querySelector(".t").textContent = n.title;
+    d.title = (n.via === "question" ? "Q: " : n.via === "part" ? "Label: " : n.via === "option" ? "Zoom in: " : "Topic: ") + (n.viaText || n.title);
+    d.onclick = () => { if (id !== S.cur && n.svg) navigate(id); };
+    world.appendChild(d);
+  });
+  if (Date.now() - G.userMovedAt > 6000 && S.cur && pos[S.cur]) focusNode(pos[S.cur]);
+  applyView();
+}
+function applyView(anim) {
+  const w = $("gworld"); w.style.transition = anim ? "transform .45s cubic-bezier(.2,.7,.2,1)" : "none";
+  w.style.transform = `translate(${G.tx}px,${G.ty}px) scale(${G.k})`;
+}
+function focusNode(p) {  // keep the current node in view, without fighting the user
+  const v = $("gview").getBoundingClientRect(); if (!v.width) return;
+  const sx = p.x * G.k + G.tx, sy = p.y * G.k + G.ty;
+  if (sx < 20 || sy < 10 || sx + NW * G.k > v.width - 20 || sy + NH * G.k > v.height - 10) {
+    G.tx = v.width / 2 - (p.x + NW / 2) * G.k; G.ty = v.height / 2 - (p.y + NH / 2) * G.k; applyView(true);
+  }
+}
+function fitGraph() {
+  const pos = layout(), ids = Object.keys(pos), v = $("gview").getBoundingClientRect();
+  if (!ids.length || !v.width) return;
+  const maxX = Math.max(...ids.map(i => pos[i].x + NW)), maxY = Math.max(...ids.map(i => pos[i].y + NH));
+  G.k = Math.max(.25, Math.min(1, (v.width - 60) / maxX, (v.height - 40) / maxY));
+  G.tx = (v.width - maxX * G.k) / 2; G.ty = (v.height - maxY * G.k) / 2; applyView(true);
+}
+(() => {  // pan by dragging the background, zoom with the wheel around the pointer
+  const view = $("gview"); let drag = null;
+  view.addEventListener("pointerdown", e => { if (e.target.closest(".gn")) return; drag = {x: e.clientX - G.tx, y: e.clientY - G.ty}; view.setPointerCapture(e.pointerId); view.classList.add("grab"); });
+  view.addEventListener("pointermove", e => { if (!drag) return; G.tx = e.clientX - drag.x; G.ty = e.clientY - drag.y; G.userMovedAt = Date.now(); applyView(); });
+  view.addEventListener("pointerup", () => { drag = null; view.classList.remove("grab"); });
+  view.addEventListener("wheel", e => {
+    e.preventDefault(); const r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k = Math.max(.25, Math.min(1.6, G.k * Math.exp(-e.deltaY * 0.0015)));
+    G.tx = mx - (mx - G.tx) * k / G.k; G.ty = my - (my - G.ty) * k / G.k; G.k = k; G.userMovedAt = Date.now(); applyView();
+  }, {passive: false});
+  $("gfit").onclick = () => { G.userMovedAt = Date.now(); fitGraph(); };
+  const toggle = () => { G.open = !G.open; document.body.classList.toggle("journey-closed", !G.open); $("journeyBtn").classList.toggle("on", G.open); if (G.open) setTimeout(renderGraph, 320); };
+  $("journeyBtn").onclick = toggle; $("gclose").onclick = toggle;
+})();
 
 /* ---------- stage: layers & zoom ---------- */
 const vp = $("vp");
@@ -647,25 +745,33 @@ async function go(action, rect) {
   if (S.busy) return toast("Still drawing the last picture…");
   const parent = S.nodes[S.cur] || null;
   const ckey = action.type + ":" + action.value.toLowerCase();
-  if (parent?.children[ckey]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
+  if (parent?.children[ckey] && S.nodes[parent.children[ckey]]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
   S.busy = true; stopSpeak();
   if (parent) holdZoom(rect);
+  // the node appears in the journey map at once and is tracked: planning -> drawing -> done
+  const node = {id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: action.type, viaText: action.value,
+                title: action.value.split(" — ")[0].slice(0, 40), state: "planning"};
+  S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+  renderGraph();
   status(action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
   const typing = msgTyping();
   try {
     const lvl = await api("/api/level", {topic: S.topic, path: titles(parent), action});
-    const node = Object.assign({id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: action.type}, lvl);
-    S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+    Object.assign(node, lvl, {state: "drawing"}); renderGraph();
     msgLevel(node, typing);
-    narrate(node.narration);            // the story starts while Espresso is still drawing
+    const voice = prepareVoice(node.narration);   // fetched in the background, played together with the picture
     status(`Espresso is drawing “${node.title}”…`);
     const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
-    node.svg = d.svg;
+    node.svg = d.svg; node.state = "done";
     $("start").classList.add("gone");
     reveal(node, "in");
+    status(null);
+    setTimeout(() => narrate(node.narration, voice), 450);
     verify(node);
   } catch (e) {
     typing.remove(); msgErr("Something went wrong: " + e.message); releaseZoom(); stopSpeak();
+    delete S.nodes[node.id]; S.order = S.order.filter(x => x !== node.id); if (parent) delete parent.children[ckey];
+    renderGraph();
   } finally { S.busy = false; status(null); }
 }
 function clickPart(label, rect) { msgUser("🔍 " + label); go({type: "part", value: label}, rect); }
@@ -739,7 +845,12 @@ function stopSpeak() {
   if (audio) { audio.pause(); audio = null; }
   try { speechSynthesis.cancel(); } catch {}
 }
-async function narrate(text) {
+function prepareVoice(text) {
+  if (!S.voice || !S.gradium || !text) return null;
+  return fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})})
+    .then(r => r.ok ? r.blob() : null).catch(() => null);
+}
+async function narrate(text, prepared) {
   stopSpeak(); if (!text) return;
   const my = speakId, parts = chunks(text), starts = [];
   let acc = 0; parts.forEach(p => { starts.push(acc); acc += p.length + 1; });
@@ -757,10 +868,10 @@ async function narrate(text) {
   if (!S.voice) return reading();
   if (S.gradium) {
     try {
-      const r = await fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      const blob = await (prepared || prepareVoice(text));
       if (my !== speakId) return;
-      if (r.ok) {
-        audio = new Audio(URL.createObjectURL(await r.blob())); const a = audio;
+      if (blob) {
+        audio = new Audio(URL.createObjectURL(blob)); const a = audio;
         a.onended = finish;
         await a.play();
         clock = () => (a.duration && isFinite(a.duration) ? a.currentTime / a.duration : 0);

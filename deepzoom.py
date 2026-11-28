@@ -206,6 +206,10 @@ ATTACH (parts that ride on other parts)
 - A part that rotates about a point inside itself (a see-saw beam on its pivot, a wheel, a gear) uses
   "increase_moves": "clockwise" or "counterclockwise" (as seen on screen) instead of up/down/left/right.
 - Textbook diagrams are often not to scale: read pixel distances from the PARTS geometry, never from the numbers in labels.
+- THINGS HAVE SIZE. A slider or state that moves a part along its carrier must keep it ON the carrier. "drawn" gives every
+  such parameter the value the picture really shows (a mass 146 units from the pivot at 50 units per metre is drawn at
+  d = 2.92, not at a round number you prefer), and its max is the value at the carrier's end (beam half-length / scale).
+  Add events that stop state variables at physical limits: the end of a ramp, the ground, a wall, a fully compressed spring.
 
 EXTRAS (optional, use what teaches)
 - vectors: up to 4 live arrows drawn on top: "at" is a PARTS key (preferred: the arrow then travels with that part) or a fixed
@@ -489,7 +493,7 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
 STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
 ORIGINS = ("center", "top", "bottom", "left", "right")
-SIM_VERSION = 8   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+SIM_VERSION = 9   # bump to invalidate cached SimSpecs when the schema or the prompt changes
 
 
 def check_expr(src, names):
@@ -2276,7 +2280,10 @@ function signFor(b, P, base, C) {
   for (const id of order) {   // the quantity this binding follows: the first variable that actually changes it
     const v = base[id], eps = 1e-4 * Math.max(1, Math.abs(v));
     base[id] = v + eps; derive(C, base); const hi = b.f(base); base[id] = v - eps; derive(C, base); const lo = b.f(base); base[id] = v; derive(C, base);
-    const d = hi - lo; if (Number.isFinite(d) && Math.abs(d) > 1e-12) return Math.sign(d) * dot < 0 ? -1 : 1;
+    const d = hi - lo; if (!Number.isFinite(d) || Math.abs(d) < 1e-12) continue;
+    // A minus sign written into the expression means the model already thought about screen direction: trust it as written.
+    // The hint only corrects the naive form (value grows with the quantity), where both readings of the hint agree.
+    return d > 0 && dot < 0 ? -1 : 1;
   }
   return 1;
 }
@@ -2306,6 +2313,7 @@ function compileSpec(spec, idx) {
       P.pinAt = [[x + w / 2, y], [x + w / 2, y + h], [x, y + h / 2], [x + w, y + h / 2], P.center]
         .map(q => [distToBox({x: q[0], y: q[1]}, qb), q]).sort((u, v) => u[0] - v[0])[0][1];
     }
+    carrierSpan(P);
   }
   C.vectors = (spec.vectors || []).map(v => ({label: v.label, at: Array.isArray(v.at) ? v.at : use(v.at), dx: compileExpr(v.dx), dy: compileExpr(v.dy), color: v.color})).filter(v => v.at);
   C.trails = (spec.trails || []).map(t => ({P: use(t.part), color: t.color, pts: []})).filter(t => t.P);
@@ -2330,6 +2338,33 @@ function partMatrix(P, env, depth = 0) {
   const c = mapPt(own, P.pinAt || P.center), q = mapPt(pm, c);
   own[4] += q[0] - c[0]; own[5] += q[1] - c[1];
   return own;
+}
+/* Things have size: a part that sits on another part (a weight on a beam, a block on a ramp) must stay on it.
+   The span is measured once from the drawn geometry, along the carrier's long side. */
+function carrierSpan(P) {
+  const q = P.parent.bbox, c0 = P.pinAt || P.center, horiz = q[2] >= q[3], half = 0.5 * (horiz ? P.bbox[2] : P.bbox[3]);
+  const a = horiz ? q[0] : q[1], b = a + (horiz ? q[2] : q[3]), c = horiz ? c0[0] : c0[1];
+  P.span = {axis: horiz ? 0 : 1, lo: Math.min(a + half, c), hi: Math.max(b - half, c)};   // the drawn position is always allowed
+}
+function onCarrier(P, env) { const c = mapPt(ownMatrix(P, env), P.pinAt || P.center)[P.span.axis]; return !Number.isFinite(c) || (c >= P.span.lo - 0.5 && c <= P.span.hi + 0.5); }
+function riderPos(P, env) { return mapPt(ownMatrix(P, env), P.pinAt || P.center)[P.span.axis]; }
+// Slider and drag range of every parameter, narrowed to the values where all riders it moves are still on their carriers.
+function paramLimits(C, env) {
+  const riders = C.parts.filter(P => P.parent && P.tf.length), lim = {}, N = 120;
+  for (const p of C.spec.params) {
+    lim[p.id] = [p.min, p.max];
+    if (!riders.length || !(p.max > p.min)) continue;
+    const keep = env[p.id], at = i => p.min + (p.max - p.min) * i / N, ok = [];
+    for (let i = 0; i <= N; i++) { env[p.id] = at(i); derive(C, env); ok.push(riders.every(P => onCarrier(P, env))); }
+    env[p.id] = keep; derive(C, env);
+    if (!ok.includes(false) || !ok.includes(true)) continue;   // this parameter moves nobody off a carrier (or nothing can be done)
+    const ref = C.spec.drawn?.[p.id] ?? p.value;
+    let i0 = Math.min(N, Math.max(0, Math.round((ref - p.min) / (p.max - p.min) * N)));
+    if (!ok[i0]) { let best = -1; ok.forEach((v, i) => { if (v && (best < 0 || Math.abs(i - i0) < Math.abs(best - i0))) best = i; }); i0 = best; }
+    let a = i0, b = i0; while (a > 0 && ok[a - 1]) a--; while (b < N && ok[b + 1]) b++;
+    lim[p.id] = [at(a), at(b)];
+  }
+  return lim;
 }
 function ownMatrix(P, env) {
   let tx = 0, ty = 0, rot = 0, ro = null, sx = 1, sy = 1, so = null;
@@ -2410,6 +2445,14 @@ function loadSpec(spec, opts = {}) {
   spec.params.forEach(p => env[p.id] = p.value);
   const keep = opts.keep && old ? Object.assign({}, old, opts.state || {}) : (opts.state || null);
   LIVE.c = C; LIVE.env = env; resetState(C, env, keep);
+  C.lim = paramLimits(C, env);
+  spec.params.forEach(p => env[p.id] = Math.min(Math.max(env[p.id], C.lim[p.id][0]), C.lim[p.id][1])); derive(C, env);
+  // a state variable that slides a rider along its carrier stops at the carrier's end
+  C.guards = [];
+  C.parts.filter(P => P.parent && P.tf.length).forEach(P => C.ids.forEach(id => {
+    const v = env[id], eps = 1e-3 * Math.max(1, Math.abs(v)), a = riderPos(P, env); env[id] = v + eps; derive(C, env); const b = riderPos(P, env); env[id] = v; derive(C, env);
+    if (Math.abs(b - a) > 1e-9) C.guards.push({P, id, ok: onCarrier(P, env)});
+  }));
   if (opts.keep && old) env.t = old.t;
   LIVE.ov = svgEl("g", {class: "lv-ov"}, LIVE.svg);
   LIVE.u = Math.max(LIVE.vb0[2], LIVE.vb0[3]) / 640;
@@ -2450,7 +2493,14 @@ function liveFrame(now) {
 }
 function advance(simDt) {
   const C = LIVE.c, env = LIVE.env, n = 16, h = simDt / n;
-  for (let i = 0; i < n; i++) if (!stepSim(C, env, h)) { LIVE.playing = false; resetState(C, env); toast("The numbers ran away, so I restarted the run. Try gentler settings."); break; }
+  for (let i = 0; i < n; i++) {
+    const before = C.guards.map(g => env[g.id]);
+    if (!stepSim(C, env, h)) { LIVE.playing = false; resetState(C, env); toast("The numbers ran away, so I restarted the run. Try gentler settings."); break; }
+    C.guards.forEach((g, k) => {   // reached the end of what it sits on: stay there, lose the speed
+      const now = onCarrier(g.P, env);
+      if (g.ok && !now) { env[g.id] = before[k]; C.vel[g.id].forEach(v => env[v] = 0); derive(C, env); } else g.ok = now;
+    });
+  }
   for (const pl of C.plots) {
     if (pl.xy) { pl.data.push([env[pl.xy[0]], env[pl.xy[1]]]); if (pl.data.length > 1500) pl.data.shift(); }
     else { pl.data.push([env.t, ...pl.series.map(id => env[id])]); const win = 10 * C.ts; while (pl.data.length > 2 && pl.data[0][0] < env.t - win) pl.data.shift(); }
@@ -2560,7 +2610,7 @@ function dragStart(e) {
   if (!best) for (const p of C.spec.params) { const eps = (p.max - p.min) * 1e-4, J = sensitivity(P, grab, p.id, eps), s = Math.hypot(J[0], J[1]) * (p.max - p.min); if (Number.isFinite(s) && s > 1e-3 && (!best || s > best.s)) best = {id: p.id, eps, s, param: p}; }
   if (!best) return;
   e.preventDefault(); LIVE.svg.setPointerCapture(e.pointerId); LIVE.svg.classList.add("lv-dragging");
-  LIVE.drag = {P, grab, ...best};
+  LIVE.drag = {P, grab, ...best, last: env[best.id]};
 }
 function dragMove(e) {
   const D = LIVE.drag; if (!D) return; const q = svgPoint(e); if (!q) return;
@@ -2569,12 +2619,14 @@ function dragMove(e) {
     const cur = mapPt(partMatrix(D.P, env), D.grab), J = sensitivity(D.P, D.grab, D.id, D.eps), jj = J[0] * J[0] + J[1] * J[1];
     if (!(jj > 1e-12)) break;
     let v = env[D.id] + ((q[0] - cur[0]) * J[0] + (q[1] - cur[1]) * J[1]) / jj;
-    if (D.param) v = Math.min(Math.max(v, D.param.min), D.param.max);
+    if (D.param) v = Math.min(Math.max(v, C.lim[D.id][0]), C.lim[D.id][1]);
     if (!Number.isFinite(v)) break;
     env[D.id] = v;
   }
   if (D.param) C.sync[D.id]?.(); else C.vel[D.id].forEach(v => env[v] = 0);
   derive(C, env);
+  if (!D.param) for (const g of C.guards) if (g.id === D.id && g.ok && !onCarrier(g.P, env)) { env[D.id] = D.last ?? env[D.id]; derive(C, env); return; }
+  D.last = env[D.id];
 }
 function dragEnd() { if (!LIVE.drag) return; LIVE.drag = null; LIVE.svg?.classList.remove("lv-dragging"); LIVE.c?.events.forEach(ev => ev.was = !!ev.when(LIVE.env)); }
 
@@ -2585,7 +2637,7 @@ function buildPanel(C) {
   const pb = $("lvParams"); pb.innerHTML = "";
   spec.params.forEach(p => {
     const row = el("label", "lv-p", '<span></span><output></output><input type="range">'), out = row.querySelector("output"), inp = row.querySelector("input");
-    row.querySelector("span").textContent = p.label; inp.min = p.min; inp.max = p.max; inp.step = (p.max - p.min) / 400; inp.value = env[p.id];
+    row.querySelector("span").textContent = p.label; const [lo, hi] = C.lim[p.id]; inp.min = lo; inp.max = hi; inp.step = (hi - lo) / 400 || 1; inp.value = env[p.id];
     const show = () => out.textContent = fmt(env[p.id]) + (p.unit ? " " + p.unit : "");
     inp.oninput = () => { env[p.id] = parseFloat(inp.value); show(); derive(C, env); };
     C.sync[p.id] = () => { inp.value = env[p.id]; show(); }; show(); pb.appendChild(row);

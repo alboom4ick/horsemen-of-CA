@@ -43,7 +43,9 @@ Return ONLY a JSON object:
  "picture_kind": "drawing" | "diagram" | "chart" | "map",
  "picture_prompt": "the exact request for Espresso",
  "zoom_targets": ["4-7 parts or aspects that will be labelled in the picture and are worth zooming into next"],
- "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}]}
+ "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}],
+ "wider": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing" | "diagram" | "chart" | "map"}],
+ "contains_label": "only for a zoom-OUT level: the exact label text that names the previous subject in this picture, else empty"}
 
 Content rules:
 - Accuracy first. Only well-established facts that a textbook or encyclopedia would state. No myths, no invented numbers. If unsure, leave it out.
@@ -53,6 +55,9 @@ Content rules:
 - directions: EXACTLY 3 ways to go deeper from THIS level. They are fixed for this level and shown every time the learner asks to
   zoom in, so make them the 3 best: clearly different angles (structure inside, how it works, history, numbers, where in the world,
   an even smaller scale), each deeper than this level, different picture kinds when that makes sense.
+- wider: EXACTLY 2 ways to zoom OUT to the bigger picture this level's subject belongs to. Each must be a bigger whole whose
+  picture can show this subject as one labelled part. Example for a human eye: "The human head" (the body part it sits in) and
+  "Eye and brain" (the visual pathway: eye, optic nerve, brain). Prefer the most natural physical container first.
 - Every level goes one step deeper or into a new angle compared with the path so far. Never repeat a previous level.
 - Depth has no fixed end: finer scales (object -> part -> tissue -> cell -> molecule -> atom) or deeper context (mechanism, history, data, geography).
 
@@ -72,6 +77,11 @@ with exactly 3 options. They must fit this topic and the current depth, go deepe
 angles (for example structure inside, how it works, history, numbers, where in the world, an even smaller scale), and use
 different picture kinds when that makes sense. Only angles that can be explained with well-established facts."""
 
+SYSTEM_WIDER = """You suggest how to zoom OUT in DEEP ZOOM, an educational explorer where every level is one labelled picture.
+Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing"|"diagram"|"chart"|"map"}]}
+with exactly 2 options: bigger wholes that CONTAIN the current level's subject as a labelled part. Put the most natural physical
+container first (eye -> the human head), then a system or context it belongs to (eye -> eye and brain)."""
+
 SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
 picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
 impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
@@ -81,6 +91,10 @@ ACTIONS = {
     "start": 'Create the first level: an inviting overview picture of "{value}" with its main parts labelled.',
     "part": 'The learner clicked the label "{value}" in the current picture. Zoom into "{value}": show it in more detail, one level deeper.',
     "option": 'The learner chose this direction: "{value}". Create that level.',
+    "wider": ('The learner zoomed OUT from "{current}" to see the bigger picture: "{value}". Create a WIDER level that contains '
+              '"{current}" as one of its labelled parts. In picture_prompt name that part with a short, plain label (for example '
+              '"Eye") and list it among the labels; put exactly that label text in contains_label. The narration explains how '
+              '"{current}" fits into this bigger whole. directions must go into parts of this bigger whole.'),
     "question": ('The learner asked: "{value}". Start the narration with an accurate, direct answer, then continue the story. '
                  "The picture must show the answer."),
 }
@@ -162,7 +176,7 @@ def api_level(req):
     kind = action.get("type", "start")
     value = str(action.get("value", "")).strip()[:300]
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
-            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value)}")
+            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}")
     lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
@@ -170,14 +184,20 @@ def api_level(req):
     lvl["picture_kind"] = lvl.get("picture_kind") if lvl.get("picture_kind") in ("drawing", "diagram", "chart", "map") else "diagram"
     lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:8]
     lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
+    lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
+    lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
     return lvl
 
 
 def api_options(req):
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
             f"CURRENT LEVEL: {(req.get('path') or ['?'])[-1]}")
-    opts = gemini(SYSTEM_OPTIONS, [{"text": user}]).get("options") or []
-    return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:3]}
+    if req.get("mode") == "wider":
+        system, n = SYSTEM_WIDER, 2
+    else:
+        system, n = SYSTEM_OPTIONS, 3
+    opts = gemini(system, [{"text": user}]).get("options") or []
+    return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:n]}
 
 
 def api_draw(req):
@@ -382,6 +402,19 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .qhelp button:hover{color:var(--text);border-color:var(--faint)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);background:var(--text);color:var(--bg);padding:7px 14px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:9}
 .toast.show{opacity:1;transform:translateX(-50%)}
+/* part highlight on label hover */
+.layer svg > *{transition:opacity .22s ease}
+.layer svg.hl-on > :not(.hl-layer){opacity:.22}
+.hl-layer{pointer-events:none}
+.zp{cursor:pointer}
+.hl-target{filter:drop-shadow(0 0 5px rgba(217,119,87,.95)) drop-shadow(0 0 14px rgba(217,119,87,.55));animation:hlpulse 1.3s ease-in-out infinite}
+.hl-target,.hl-target *{stroke:#D97757!important;stroke-width:2.5px!important;vector-effect:non-scaling-stroke;stroke-opacity:1!important}
+.hl-leader{stroke:#D97757!important;stroke-width:2px!important;vector-effect:non-scaling-stroke;stroke-dasharray:none!important}
+.hl-label{fill:#C6613F!important;font-weight:700!important}
+@keyframes hlpulse{50%{filter:drop-shadow(0 0 2px rgba(217,119,87,.9)) drop-shadow(0 0 8px rgba(217,119,87,.35))}}
+#tip{position:absolute;transform:translate(-50%,-100%) translateY(4px);background:var(--text);color:#fff;padding:6px 11px 7px;border-radius:9px;font-size:13px;font-weight:500;pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;z-index:6;white-space:nowrap;box-shadow:var(--shadow);text-align:center}
+#tip.show{opacity:1;transform:translate(-50%,-100%)}
+#tip small{display:block;font-weight:400;font-size:11px;opacity:.65}
 /* subtitles */
 #subs{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
 #subs.off{opacity:0}
@@ -400,6 +433,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .lvl .r .k{color:var(--accent-2)}
 .lvl .r b{font:500 15px var(--serif);flex:1}
 .lvl .r small{color:var(--faint);font-size:12px}
+.opts.wider .opt{border-style:dashed}.opts.wider .opt .ic{color:#4F7F45}
 .opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
 /* journey map — node editor look (DaVinci Resolve) */
 #journey{flex:none;height:min(38vh,330px);margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#1c1c1e;border:1px solid #2c2c2f;display:flex;flex-direction:column;transition:height .3s ease,margin .3s,opacity .3s;box-shadow:var(--shadow)}
@@ -409,7 +443,7 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
 .jhead .jsub{color:#77777c;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
 .jhead .leg{display:flex;align-items:center;gap:5px;color:#8e8e93}
 .jhead .leg i{width:14px;height:3px;border-radius:2px;display:inline-block}
-.l-part,.edge.via-part{--c:#E8955E}.l-option,.edge.via-option{--c:#5FB3D9}.l-question,.edge.via-question{--c:#B48BE0}
+.l-part,.edge.via-part{--c:#E8955E}.l-option,.edge.via-option{--c:#5FB3D9}.l-question,.edge.via-question{--c:#B48BE0}.l-out,.edge.via-out{--c:#7CC77A}
 .jhead .leg i{background:var(--c)}
 .jhead .sp{flex:1}
 #gcount{color:#77777c;font-family:var(--mono);font-size:11px}
@@ -443,7 +477,7 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
 .gwait{color:#8a8a90;font-size:11.5px;animation:bl 1.2s infinite}
 .gf{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 5px;font:10.5px var(--mono);color:#8a8a90}
 .gf .via{color:var(--c,#8a8a90)}
-.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-start{--c:#c9c9cc}
+.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-out{--c:#7CC77A}.gf .via-start{--c:#c9c9cc}
 @media (max-width:900px){aside{width:330px}}
 </style></head>
 <body>
@@ -467,13 +501,14 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
     <div id="status"><span class="g">·</span><span class="s"></span><span class="t"></span></div>
     <div class="stagebtns"><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
     <div id="subs" class="off"><span></span></div>
+    <div id="tip"></div>
     <div class="hint" id="hint"></div>
     <div class="kindtag" id="kindtag" hidden></div>
   </div>
   <div id="journey">
     <div class="jhead">
       <b>Journey</b><span class="jsub">node map</span>
-      <span class="leg"><i class="l-part"></i>label</span><span class="leg"><i class="l-option"></i>zoom in</span><span class="leg"><i class="l-question"></i>question</span>
+      <span class="leg"><i class="l-part"></i>label</span><span class="leg"><i class="l-option"></i>zoom in</span><span class="leg"><i class="l-question"></i>question</span><span class="leg"><i class="l-out"></i>zoom out</span>
       <span class="sp"></span><span id="gcount"></span>
       <button id="gfit" title="Fit all nodes">Fit</button><button id="gclose" title="Hide">▾</button>
     </div>
@@ -505,7 +540,7 @@ const ICON = {
   check: '<path d="m5 12 5 5L20 7"/>',
   warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
 };
-const VIA = {start: "", part: "label", option: "zoom in", question: "question"};
+const VIA = {start: "", part: "label", option: "zoom in", question: "question", out: "zoom out"};
 const icon = (n, c = "i") => `<svg class="${c}" viewBox="0 0 24 24">${ICON[n] || ICON.diagram}</svg>`;
 
 const S = {topic: null, nodes: {}, order: [], cur: null, busy: false, voice: true, gradium: false, seq: 0, rec: null};
@@ -608,7 +643,7 @@ function renderGraph() {
     const n = S.nodes[id]; if (!n.parent || !pos[n.parent]) return;
     const a = pos[n.parent], b = pos[id];
     const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, dx = Math.max(30, (x2 - x1) / 2);
-    edges += `<path class="edge via-${n.via}${path.has(id) ? " onpath" : ""}${n.state !== "done" ? " pending" : ""}" d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/>`;
+    edges += `<path class="edge via-${n.edgeVia || n.via}${path.has(id) ? " onpath" : ""}${n.state !== "done" ? " pending" : ""}" d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/>`;
   });
   world.innerHTML = `<svg class="gedges" width="${maxX + 40}" height="${maxY + 40}">${edges}</svg>`;
   ids.forEach((id, i) => {
@@ -662,6 +697,96 @@ function fitGraph() {
   $("journeyBtn").onclick = toggle; $("gclose").onclick = toggle;
 })();
 
+/* ---------- label -> part highlighting ----------
+   Espresso connects most labels to their part with a thin leader line. We follow the line from the label to its far end
+   and take the smallest filled shape under that point. Labels without a line use the shape they sit on. All in the browser. */
+const NS = "http://www.w3.org/2000/svg";
+const SHAPES = "path,rect,circle,ellipse,polygon";
+function rootMatrix(svg, el) { return svg.getScreenCTM().inverse().multiply(el.getScreenCTM()); }
+function pt(svg, x, y, m) { const p = svg.createSVGPoint(); p.x = x; p.y = y; return m ? p.matrixTransform(m) : p; }
+function rootBox(svg, el) {
+  const b = el.getBBox(), m = rootMatrix(svg, el);
+  const c = [pt(svg, b.x, b.y, m), pt(svg, b.x + b.width, b.y, m), pt(svg, b.x, b.y + b.height, m), pt(svg, b.x + b.width, b.y + b.height, m)];
+  const xs = c.map(p => p.x), ys = c.map(p => p.y);
+  return {x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys)};
+}
+function distToBox(p, b) { const dx = Math.max(b.x - p.x, 0, p.x - b.x - b.w), dy = Math.max(b.y - p.y, 0, p.y - b.y - b.h); return Math.hypot(dx, dy); }
+function usable(el) { return !el.closest("defs,clipPath,mask,pattern,symbol,marker,.hl-layer"); }
+function endpoints(svg, el) {
+  const m = rootMatrix(svg, el), tag = el.tagName.toLowerCase();
+  if (tag === "line") return [pt(svg, +el.getAttribute("x1"), +el.getAttribute("y1"), m), pt(svg, +el.getAttribute("x2"), +el.getAttribute("y2"), m)];
+  try { const L = el.getTotalLength(); if (!L) return null; const a = el.getPointAtLength(0), b = el.getPointAtLength(L); return [pt(svg, a.x, a.y, m), pt(svg, b.x, b.y, m)]; }
+  catch { return null; }
+}
+function mapLabel(svg, t) {
+  if (t._part !== undefined) return t._part;
+  const vb = svg.viewBox.baseVal, W = vb.width || 800, H = vb.height || 600, AREA = W * H;
+  const lb = rootBox(svg, t), labelArea = Math.max(1, lb.w * lb.h);
+  // 1. the leader line: a thin unfilled stroke whose one end touches this label
+  let leader = null, anchor = null, best = Math.max(W, H) * 0.045;
+  svg.querySelectorAll("line,polyline,path").forEach(el => {
+    if (!usable(el)) return;
+    const cs = getComputedStyle(el);
+    if (cs.stroke === "none" || (el.tagName !== "line" && cs.fill !== "none" && cs.fillOpacity !== "0")) return;
+    const ends = endpoints(svg, el); if (!ends) return;
+    const d0 = distToBox(ends[0], lb), d1 = distToBox(ends[1], lb);
+    const d = Math.min(d0, d1); const far = d0 <= d1 ? ends[1] : ends[0];
+    if (d < best && distToBox(far, lb) > Math.max(lb.h, 6)) { best = d; leader = el; anchor = far; }
+  });
+  const viaLine = !!anchor;
+  if (!anchor) anchor = pt(svg, lb.x + lb.w / 2, lb.y + lb.h / 2);
+  // 2. the smallest filled shape under the anchor (skip the background, marker dots, and the label's own box)
+  let hit = null, hitArea = Infinity, boxHit = null, boxArea = Infinity;
+  svg.querySelectorAll(SHAPES).forEach(el => {
+    if (!usable(el) || el === leader) return;
+    const cs = getComputedStyle(el); if (cs.fill === "none" || cs.visibility === "hidden") return;
+    let b; try { b = rootBox(svg, el); } catch { return; }
+    const a = b.w * b.h;
+    if (a > AREA * 0.55 || a < AREA * 0.00025) return;
+    if (!viaLine && a < labelArea * 3) return;
+    if (distToBox(anchor, b) > 0) return;
+    let inside = false;
+    try { inside = el.isPointInFill(pt(svg, anchor.x, anchor.y, rootMatrix(svg, el).inverse())); } catch {}
+    if (inside && a < hitArea) { hit = el; hitArea = a; }
+    if (a < boxArea) { boxHit = el; boxArea = a; }
+  });
+  let target = hit || (viaLine ? boxHit : null);
+  // parts are often drawn as a small group of shapes: take the group when it is only a little bigger than the shape
+  if (target) {
+    const g = target.parentElement;
+    if (g && g !== svg && g.tagName.toLowerCase() === "g" && usable(g)) {
+      try { const gb = rootBox(svg, g); if (gb.w * gb.h < Math.max(hitArea === Infinity ? boxArea : hitArea, 1) * 2.5 && gb.w * gb.h < AREA * 0.3) target = g; } catch {}
+    }
+  }
+  return (t._part = {target, leader});
+}
+function cloneOnTop(svg, layer, el, cls) {
+  const c = el.cloneNode(true), m = rootMatrix(svg, el);
+  c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  c.setAttribute("transform", `matrix(${m.a},${m.b},${m.c},${m.d},${m.e},${m.f})`);
+  c.classList.add(cls); layer.appendChild(c);
+}
+function highlightPart(svg, t, label) {
+  clearHighlight(svg);
+  let part = {target: null, leader: null};
+  try { part = mapLabel(svg, t); } catch {}
+  const layer = document.createElementNS(NS, "g"); layer.setAttribute("class", "hl-layer");
+  if (part.target) cloneOnTop(svg, layer, part.target, "hl-target");
+  if (part.leader) cloneOnTop(svg, layer, part.leader, "hl-leader");
+  cloneOnTop(svg, layer, t, "hl-label");
+  svg.appendChild(layer); svg.classList.add("hl-on");
+  const tip = $("tip"), r = t.getBoundingClientRect(), v = vp.getBoundingClientRect();
+  tip.innerHTML = ""; tip.appendChild(document.createTextNode(label));
+  tip.appendChild(el("small", "", part.target ? "click to zoom in" : "click to zoom in · part not found in picture"));
+  tip.style.left = Math.min(v.width - 20, Math.max(20, r.left - v.left + r.width / 2)) + "px";
+  tip.style.top = Math.max(8, r.top - v.top - 8) + "px";
+  tip.classList.add("show");
+}
+function clearHighlight(svg) {
+  svg.querySelectorAll(".hl-layer").forEach(x => x.remove()); svg.classList.remove("hl-on");
+  $("tip").classList.remove("show");
+}
+
 /* ---------- stage: layers & zoom ---------- */
 const vp = $("vp");
 function currentLayer() { return vp.querySelector(".layer.current"); }
@@ -671,16 +796,62 @@ function makeLayer(node) {
   if (svg) {
     if (!svg.getAttribute("viewBox")) { const w = parseFloat(svg.getAttribute("width")) || 800, h = parseFloat(svg.getAttribute("height")) || 600; svg.setAttribute("viewBox", `0 0 ${w} ${h}`); }
     svg.removeAttribute("width"); svg.removeAttribute("height");
+    svg._labels = [];
     svg.querySelectorAll("text").forEach(t => {
       const label = t.textContent.replace(/\s+/g, " ").trim();
       if (!label || label.length > 60 || /^[\d\s.,:%°′″'"+\-−–—/()$€£×x]+$/i.test(label)) return;  // skip numbers & axis ticks
-      t.classList.add("zt");
-      t.addEventListener("click", e => { e.stopPropagation(); clickPart(label, t.getBoundingClientRect()); });
-      t.addEventListener("mouseenter", () => hint(`Zoom into “${label}”`));
-      t.addEventListener("mouseleave", () => hint(null));
+      t.classList.add("zt"); svg._labels.push({t, label});
+      t.addEventListener("click", e => { e.stopPropagation(); clearHighlight(svg); clickPart(label, t.getBoundingClientRect()); });
+      t.addEventListener("mouseenter", () => { svg._labelHover = true; showPart(svg, t, label); });
+      t.addEventListener("mouseleave", () => { svg._labelHover = false; hidePart(svg); });
+    });
+    // the other direction: hovering a part lights up its label; clicking a part zooms into it.
+    // Hit-test by point, because leader lines and their dots often sit on top of the part.
+    let raf = 0;
+    svg.addEventListener("mousemove", e => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (svg._labelHover) return;
+        const h = partAtPoint(svg, e.clientX, e.clientY);
+        if (h) { if (svg._hov !== h.t) showPart(svg, h.t, h.label); }
+        else if (svg._hov) hidePart(svg);
+      });
+    });
+    svg.addEventListener("mouseleave", () => hidePart(svg));
+    svg.addEventListener("click", e => {
+      if (e.target.closest?.(".zt")) return;
+      const h = partAtPoint(svg, e.clientX, e.clientY);
+      if (h) { hidePart(svg); clickPart(h.label, h.t.getBoundingClientRect()); }
     });
   }
   return L;
+}
+function showPart(svg, t, label) { svg._hov = t; hint(`Zoom into “${label}”`); highlightPart(svg, t, label); }
+function hidePart(svg) { svg._hov = null; hint(null); clearHighlight(svg); }
+// Index of label -> part, built once per picture (lazily, or when the browser is idle after the picture appears).
+function partIndex(svg) {
+  if (svg._index) return svg._index;
+  svg._index = [];
+  (svg._labels || []).forEach(({t, label}) => {
+    let target = null; try { target = mapLabel(svg, t).target; } catch {}
+    if (!target) return;
+    let area = 0; try { const b = rootBox(svg, target); area = b.w * b.h; } catch {}
+    target.classList.add("zp"); svg._index.push({t, label, target, area});
+  });
+  svg._index.sort((a, b) => a.area - b.area);  // smallest first: the most specific part wins
+  return svg._index;
+}
+function partAtPoint(svg, x, y) {
+  for (const n of document.elementsFromPoint(x, y)) {
+    if (!svg.contains(n) || n === svg) continue;
+    const h = partAt(svg, n); if (h) return h;
+  }
+  return null;
+}
+function partAt(svg, node) {
+  if (!node || node.closest?.(".hl-layer,.zt")) return null;
+  return partIndex(svg).find(x => x.target === node || x.target.contains(node)) || null;
 }
 // Push the current picture toward the clicked point while the next level is being made: feels like flying in.
 function holdZoom(rect) {
@@ -717,9 +888,53 @@ function reveal(node, dir) {
     old.style.opacity = "0"; old.style.filter = "blur(4px)";
     setTimeout(() => old.remove(), 1300);
   }
+  finishReveal(node, L);
+}
+function finishReveal(node, L) {
   setTimeout(() => { L.classList.add("pulse"); setTimeout(() => L.classList.remove("pulse"), 3000); }, 1200);
   S.cur = node.id; crumbs(); hint(null); kindTag(node); renderTree();
   $("replay").hidden = false;
+  const sv = L.querySelector("svg"); if (sv) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => partIndex(sv)), 1300);
+}
+function norm(x) { return String(x || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
+function sameLabel(a, b) { a = norm(a); b = norm(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))); }
+function findLabel(L, label) {
+  const ts = [...L.querySelectorAll("text.zt")];
+  return ts.find(t => norm(t.textContent) === norm(label)) || ts.find(t => sameLabel(t.textContent, label)) || null;
+}
+// Zoom OUT into a bigger picture: the new picture starts magnified on the part we came from, then pulls back to show the whole.
+function revealOut(node, childLabel) {
+  const old = currentLayer(); if (old) clearTimeout(old._drift);
+  const L = makeLayer(node); L.classList.add("current");
+  L.style.transition = "none"; L.style.opacity = "0"; vp.appendChild(L);
+  const t = childLabel ? findLabel(L, childLabel) : null, vr = vp.getBoundingClientRect();
+  let start = "scale(2.6)";
+  if (t) {
+    const r = t.getBoundingClientRect(), cx = r.left + r.width / 2 - vr.left, cy = r.top + r.height / 2 - vr.top;
+    L.style.transformOrigin = `${cx}px ${cy}px`;
+    start = `translate(${vr.width / 2 - cx}px,${vr.height / 2 - cy}px) scale(3.2)`;
+  }
+  L.style.transform = start; L.getBoundingClientRect();
+  L.style.transition = "transform 1.6s cubic-bezier(.16,.8,.24,1), opacity .9s ease";
+  L.style.transform = "none"; L.style.opacity = "1";
+  if (old) {
+    old.classList.remove("current");
+    old.style.transition = "transform 1.2s cubic-bezier(.3,0,.3,1), opacity .9s, filter .9s";
+    old.style.transformOrigin = "50% 50%"; old.style.transform = "scale(.22)"; old.style.opacity = "0"; old.style.filter = "blur(3px)";
+    setTimeout(() => old.remove(), 1300);
+  }
+  finishReveal(node, L);
+  if (t) setTimeout(() => {  // show where we came from
+    const svg = L.querySelector("svg"); if (!svg || svg._hov) return;
+    highlightPart(svg, t, t.textContent.trim()); setTimeout(() => { if (!svg._hov) clearHighlight(svg); }, 2600);
+  }, 1700);
+}
+function holdZoomOut() {
+  const L = currentLayer(); if (!L) return;
+  L.style.transformOrigin = "50% 50%";
+  L.style.transition = "transform 1.4s cubic-bezier(.6,0,.25,1), filter 1.4s, opacity 1.4s";
+  L.style.transform = "scale(.72)"; L.style.opacity = ".6"; L.style.filter = "blur(1px)";
+  L._drift = setTimeout(() => { L.style.transition = "transform 40s linear, opacity 40s, filter 40s"; L.style.transform = "scale(.4)"; L.style.opacity = ".25"; L.style.filter = "blur(3px)"; }, 1400);
 }
 function crumbs() {
   const c = $("crumbs"); c.innerHTML = "";
@@ -729,7 +944,7 @@ function crumbs() {
     b.onclick = () => { if (n.id !== S.cur) navigate(n.id); };
     c.appendChild(b);
   });
-  $("back").disabled = !S.nodes[S.cur]?.parent;
+  $("back").disabled = !S.cur;
 }
 // Jump to any level we already have: zooms out if it is above us, in otherwise.
 function navigate(id) {
@@ -746,6 +961,9 @@ async function go(action, rect) {
   const parent = S.nodes[S.cur] || null;
   const ckey = action.type + ":" + action.value.toLowerCase();
   if (parent?.children[ckey] && S.nodes[parent.children[ckey]]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
+  if (action.type === "part" && parent?._childId && S.nodes[parent._childId] && sameLabel(action.value, parent._childLabel)) {
+    holdZoom(rect); setTimeout(() => navigate(parent._childId), 700); return;
+  }
   S.busy = true; stopSpeak();
   if (parent) holdZoom(rect);
   // the node appears in the journey map at once and is tracked: planning -> drawing -> done
@@ -915,7 +1133,64 @@ function send() {
   if (/^\s*(zoom out|back|go back|up)\s*[.!]?\s*$/i.test(text)) { msgUser(text); return zoomOut(); }
   msgUser(text); go({type: "question", value: text});
 }
-function zoomOut() { const p = S.nodes[S.cur]?.parent; if (p) navigate(p); else toast("Already at the top"); }
+// Inside the tree, zoom out goes back up. At the top it offers 2 fixed bigger pictures that contain the current subject.
+function zoomOut() {
+  const n = S.nodes[S.cur]; if (!n) return toast("Pick a topic first");
+  if (n.parent) return navigate(n.parent);
+  askWider(n);
+}
+async function askWider(node) {
+  if (S.busy) return toast("Still drawing…");
+  if (!node.wider?.length) {
+    const typing = msgTyping();
+    try { node.wider = (await api("/api/options", {topic: S.topic, path: titles(node), mode: "wider"})).options; }
+    catch (e) { typing.remove(); return msgErr("Could not get bigger pictures: " + e.message); }
+    typing.remove();
+  }
+  msgNote(`See the bigger picture around ${node.title}:`);
+  const box = push(el("div", "opts wider"));
+  node.wider.forEach(o => {
+    const value = o.title + (o.teaser ? " — " + o.teaser : "");
+    const b = el("button", "opt", `<span class="ic">${icon(o.kind)}</span><div><b></b><span></span></div>`);
+    b.querySelector("b").textContent = "↖ " + o.title; b.querySelector("span:last-child").textContent = o.teaser || "";
+    b.onclick = () => {
+      if (S.cur !== node.id || node.parent) return node.parent ? navigate(node.parent) : toast("These belong to " + node.title);
+      msgUser("↖ " + o.title); goWider(node, value);
+    };
+    box.appendChild(b);
+  });
+  msgs.scrollTop = msgs.scrollHeight;
+}
+async function goWider(root, value) {
+  if (S.busy) return toast("Still drawing the last picture…");
+  S.busy = true; stopSpeak(); holdZoomOut();
+  // the bigger picture becomes the new root of the journey; the old root hangs under it
+  const node = {id: "n" + (++S.seq), parent: null, children: {}, via: "out", viaText: value,
+                title: value.split(" — ")[0].slice(0, 40), state: "planning"};
+  S.nodes[node.id] = node; S.order.push(node.id); root.parent = node.id; root.edgeVia = "out";
+  renderGraph();
+  status("Zooming out to the bigger picture…");
+  const typing = msgTyping();
+  try {
+    const lvl = await api("/api/level", {topic: S.topic, path: [], current: root.title, action: {type: "wider", value}});
+    Object.assign(node, lvl, {state: "drawing"});
+    node._childLabel = lvl.contains_label || root.title; node._childId = root.id;
+    node.children["part:" + node._childLabel.toLowerCase()] = root.id;
+    renderGraph(); msgLevel(node, typing);
+    const voice = prepareVoice(node.narration);
+    status(`Espresso is drawing “${node.title}”…`);
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
+    node.svg = d.svg; node.state = "done";
+    revealOut(node, node._childLabel);
+    status(null);
+    setTimeout(() => narrate(node.narration, voice), 600);
+    verify(node);
+  } catch (e) {
+    typing.remove(); msgErr("Something went wrong: " + e.message); releaseZoom(); stopSpeak();
+    delete S.nodes[node.id]; S.order = S.order.filter(x => x !== node.id); root.parent = null; delete root.edgeVia;
+    renderGraph();
+  } finally { S.busy = false; status(null); }
+}
 function startTopic(topic) {
   topic = topic.trim(); if (!topic) return;
   S.topic = topic; S.nodes = {}; S.order = []; S.cur = null;

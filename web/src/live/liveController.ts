@@ -7,6 +7,7 @@ import {
 import {narrate, stopSpeak} from "../engine/narrator";
 import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/stage";
 import {navigate, verify} from "../app/controller";
+import {beginSession} from "../app/sessions";
 import {indexParts} from "./indexParts";
 import {clearVisuals, dragEnd, dragMove, dragStart, frame, LIVE, liveDom, loadSpec, setPlaying} from "./engine";
 
@@ -84,7 +85,10 @@ export async function goExperiment(idea: string) {
   idea = idea.trim(); if (!idea) return;
   if (get().busy || get().live.loading) return toast("Still working…");
   if (LIVE.on) stopLive();
-  if (!get().topic) { set({topic: idea, nodes: {}, order: [], cur: null, messages: []}); msgNote("Experiment: " + idea); }
+  if (!get().topic) {   // an experiment from the start screen is a chat of its own
+    await beginSession();
+    set({topic: idea, nodes: {}, order: [], cur: null, messages: [], historyOpen: false}); msgNote("Experiment: " + idea);
+  }
   const parent = node(get().cur), ckey = "experiment:" + idea.toLowerCase();
   const known = parent?.children[ckey];
   if (known) { navigate(known); return bringToLife(); }

@@ -28,7 +28,7 @@ const Thumb = memo(function Thumb({svg}: {svg: string}) { return <img alt="" src
 
 export function Journey() {
   const nodes = useStore(s => s.nodes), order = useStore(s => s.order), cur = useStore(s => s.cur);
-  const open = useStore(s => s.journeyOpen), liveOn = useStore(s => s.live.on);
+  const open = useStore(s => s.journeyOpen), liveOn = useStore(s => s.live.on), started = useStore(s => s.started);
   const view = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null);
   const G = useRef({k: 0.85, tx: 30, ty: 30, userMovedAt: 0, drag: null as null | {x: number; y: number}});
   const pos = useMemo(() => layout(nodes, order), [nodes, order]);
@@ -36,8 +36,9 @@ export function Journey() {
   const path = new Set(chain(cur ? nodes[cur] ?? null : null).map(n => n.id));
   let maxX = 0, maxY = 0; ids.forEach(id => { maxX = Math.max(maxX, pos[id].x + NW); maxY = Math.max(maxY, pos[id].y + NH); });
 
-  // the experiment needs the whole stage: the map closes during LIVE and comes back on exit
-  useEffect(() => { document.body.classList.toggle("journey-closed", !open || liveOn); }, [open, liveOn]);
+  // the experiment needs the whole stage: the map closes during LIVE and comes back on exit;
+  // on the start screen there is no journey yet, so the map makes room for it
+  useEffect(() => { document.body.classList.toggle("journey-closed", !open || liveOn || !started); }, [open, liveOn, started]);
 
   const apply = (anim?: boolean) => {
     const w = world.current; if (!w) return;
@@ -54,7 +55,7 @@ export function Journey() {
       }
     }
     apply();
-  }, [pos, cur, open, liveOn]);
+  }, [pos, cur, open, liveOn, started]);
 
   const fit = () => {
     const v = view.current?.getBoundingClientRect(); if (!ids.length || !v?.width) return;

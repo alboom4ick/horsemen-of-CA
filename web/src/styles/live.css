@@ -1,0 +1,51 @@
+/* LIVE mode styles (simulation panels). */
+/* ---------- live mode ---------- */
+.tbtn.life{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:500}
+.tbtn.life:hover{background:var(--accent-2);color:#fff;border-color:var(--accent-2)}
+.tbtn.life.on{background:var(--panel);color:var(--accent-2)}
+.labline{margin-top:22px;font-size:13px;color:var(--muted)}
+.labline b{color:var(--text);font-weight:500}
+.examples.labs{margin-top:10px}
+.chip.lab{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));color:var(--accent-2)}
+.chip.lab:hover{background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--accent-2);border-color:var(--accent)}
+#vp.live .layer.current{inset:0 296px 200px 0;padding:22px 22px 14px}
+#vp.live .layer.current svg{touch-action:none}
+#vp.live .hint,#vp.live .kindtag{display:none}
+#vp.live #subs{bottom:256px;left:calc(50% - 148px);max-width:min(600px,58%)}
+#vp.live #player{bottom:206px;left:calc(50% - 148px);width:min(580px,56%)}
+#vp.live #subs span{font-size:15.5px}
+#vp.live .stagebtns{right:308px}
+.lv-side{position:absolute;right:12px;top:12px;bottom:12px;width:272px;overflow:auto;background:var(--side);border:1px solid var(--border);border-radius:14px;padding:14px;z-index:3;display:flex;flex-direction:column;gap:12px}
+.lv-h{display:flex;align-items:flex-start;gap:7px;font:500 17px/1.25 var(--serif)}
+.lv-h .bolt{color:var(--accent)}
+.lv-x{color:var(--muted);font-size:13px;line-height:1.45}
+.lv-p{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:baseline;margin-bottom:9px;font-size:13px}
+.lv-p output{font:12px var(--mono);color:var(--accent-2)}
+.lv-p input{grid-column:1/3;width:100%;accent-color:var(--accent);margin:2px 0 0}
+.lv-read{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lv-read div{background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:5px 8px;min-width:0}
+.lv-read small{display:block;color:var(--faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lv-read b{font:500 13px var(--mono);white-space:nowrap}
+.lv-chal{background:color-mix(in srgb,var(--accent) 9%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 35%,var(--border));border-radius:10px;padding:8px 10px;font-size:13px}
+.lv-chal small{display:block;color:var(--accent-2);font-weight:500;margin-bottom:2px}
+.lv-chal.done{background:color-mix(in srgb,var(--ok) 12%,var(--panel));border-color:color-mix(in srgb,var(--ok) 45%,var(--border))}
+.lv-chal.done small{color:var(--ok)}
+.lv-cap{font-size:11.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:-6px}
+.lv-side .targets{margin-top:0}
+.lv-side .targets button{background:var(--panel);text-align:left;border-radius:10px;padding:5px 10px}
+.lv-foot{margin-top:auto;display:flex;justify-content:space-between}
+.lv-bottom{position:absolute;left:12px;right:296px;bottom:12px;height:186px;background:var(--side);border:1px solid var(--border);border-radius:14px;z-index:3;display:flex;flex-direction:column}
+.lv-ctl{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--border);overflow:hidden}
+.lv-ctl>*{flex:none}
+.lv-ctl .sp{flex:1}
+.lv-ctl .ib{width:30px;height:30px}
+.lv-t{font:12px var(--mono);color:var(--muted);margin-left:6px;min-width:64px;white-space:nowrap}
+.lv-ctl .lv-tip{font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.lv-plots{flex:1;display:flex;gap:8px;padding:8px;min-height:0}
+.lv-plot{flex:1;position:relative;min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.lv-plot canvas{position:absolute;inset:0;width:100%;height:100%}
+.lv-grab{cursor:grab}
+.lv-grab:hover{filter:drop-shadow(0 0 2.5px var(--accent))}
+.lv-dragging,.lv-dragging .lv-grab{cursor:grabbing!important}
+.lv-ov{pointer-events:none}
+@media (max-width:1100px){.lv-side{width:232px}#vp.live .layer.current{inset:0 256px 200px 0}.lv-bottom{right:256px}#vp.live .stagebtns{right:268px}}

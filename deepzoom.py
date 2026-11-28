@@ -18,6 +18,7 @@ import base64
 import hashlib
 import json
 import math
+import mimetypes
 import os
 import re
 import threading
@@ -31,6 +32,7 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
 CACHE = HERE / "deepzoom_cache"
+WEB_DIST = HERE / "web" / "dist"   # the React app (cd web && npm install && npm run build); the classic page stays at /classic
 ESPRESSO_URL = os.environ.get("ESPRESSO_API_URL",
                               "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1/chat/completions")
 GEMINI_BASE = os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta")
@@ -962,8 +964,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/":
+        react = (WEB_DIST / "index.html").is_file()
+        if path == "/classic" or (path == "/" and not react):
             return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+        if path == "/" or (react and path.startswith("/assets/")):
+            f = (WEB_DIST / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
+            if WEB_DIST.resolve() in f.parents and f.is_file():   # never serve anything outside web/dist
+                ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                if ctype.startswith("text/") or ctype == "application/javascript":
+                    ctype += "; charset=utf-8"
+                return self._send(200, f.read_bytes(), ctype)
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")})
@@ -1061,9 +1071,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .layer.pulse .zt{animation:pulse 1.4s ease 2}
 @keyframes pulse{50%{fill:var(--accent)}}
 
-.hint{position:absolute;left:16px;bottom:12px;font-size:12.5px;color:var(--faint);pointer-events:none;transition:color .2s}
+.hint{position:absolute;left:16px;top:14px;z-index:3;font-size:12.5px;color:var(--faint);pointer-events:none;transition:color .2s}
 .hint.hot{color:var(--accent-2);font-weight:500}
-.kindtag{position:absolute;right:14px;bottom:10px;font:11.5px var(--mono);color:var(--faint);border:1px solid var(--border);border-radius:6px;padding:1px 7px;background:var(--canvas)}
+.kindtag{position:absolute;left:16px;top:36px;z-index:3;font:11.5px var(--mono);color:var(--faint);border:1px solid var(--border);border-radius:6px;padding:1px 7px;background:var(--canvas)}
 #status{position:absolute;left:50%;top:16px;transform:translate(-50%,-8px);display:flex;align-items:center;gap:9px;padding:8px 14px 8px 12px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;opacity:0;transition:.25s;pointer-events:none;box-shadow:var(--shadow);z-index:5}
 #status.show{opacity:1;transform:translate(-50%,0)}
 #status .g{color:var(--accent);width:14px;text-align:center;font-size:15px}
@@ -1142,7 +1152,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 #tip.show{opacity:1;transform:translate(-50%,-100%)}
 #tip small{display:block;font-weight:400;font-size:11px;opacity:.65}
 /* subtitles */
-#subs{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
+#subs{position:absolute;left:50%;bottom:66px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
 #subs.off{opacity:0}
 #subs span{display:inline;background:rgba(20,20,19,.82);color:#fff;font:500 19px/1.55 var(--sans);padding:4px 12px;border-radius:8px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 #subs span b{color:#F3B79F;font-weight:500}
@@ -1205,6 +1215,36 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
 .gf .via{color:var(--c,#8a8a90)}
 .gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-out{--c:#7CC77A}.gf .via-start{--c:#c9c9cc}
 @media (max-width:900px){aside{width:330px}}
+/* narrator player */
+#player{position:absolute;left:50%;bottom:14px;transform:translate(-50%,0);width:min(740px,74%);display:flex;align-items:center;gap:6px;padding:6px 14px 6px 7px;border-radius:999px;background:rgba(20,20,19,.86);color:#fff;z-index:4;box-shadow:var(--shadow);backdrop-filter:blur(8px);
+  transition:opacity .45s cubic-bezier(.2,.7,.2,1),transform .45s cubic-bezier(.2,.7,.2,1)}
+#player.off{opacity:0;transform:translate(-50%,10px) scale(.98);pointer-events:none}
+.pb{flex:none;width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:#fff;display:grid;place-items:center;opacity:.8;transition:opacity .2s,background-color .2s,transform .18s cubic-bezier(.2,.7,.2,1)}
+.pb:hover{opacity:1;background:rgba(255,255,255,.12)}
+.pb:active{transform:scale(.9)}
+.pb svg{width:15px;height:15px;fill:currentColor;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.pb.main{width:36px;height:36px;background:var(--accent);opacity:1}.pb.main:hover{background:var(--accent-2);transform:scale(1.06)}.pb.main:active{transform:scale(.92)}
+.pb.main svg{stroke:none}
+.pb.main.pop svg{animation:pop .28s cubic-bezier(.2,.7,.2,1)}
+@keyframes pop{from{transform:scale(.55) rotate(-20deg);opacity:0}to{transform:none;opacity:1}}
+.pb.rate{width:auto;min-width:42px;padding:0 9px;border-radius:999px;font:600 12px var(--mono);border:1px solid rgba(255,255,255,.25)}
+.ptrack{position:relative;flex:1;height:32px;display:flex;align-items:center;margin:0 8px}
+.pticks{position:absolute;left:8px;right:8px;top:50%;height:0;pointer-events:none;z-index:1}
+.pticks i{position:absolute;top:0;width:2px;height:7px;margin-left:-1px;border-radius:1px;background:rgba(255,255,255,.5);transform:translateY(-50%);transition:height .2s}
+.ptrack:hover .pticks i{height:10px}
+#pSeek{width:100%;margin:0;-webkit-appearance:none;appearance:none;background:transparent;height:32px;cursor:pointer;--f:0%}
+#pSeek::-webkit-slider-runnable-track{height:4px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--f),rgba(255,255,255,.26) var(--f));transition:height .2s}
+.ptrack:hover #pSeek::-webkit-slider-runnable-track{height:6px}
+#pSeek::-moz-range-track{height:4px;border-radius:3px;background:rgba(255,255,255,.26)}
+#pSeek::-moz-range-progress{height:4px;border-radius:3px;background:var(--accent)}
+#pSeek::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;margin-top:-5px;box-shadow:0 0 0 3px rgba(217,119,87,.45);transition:transform .2s cubic-bezier(.2,.7,.2,1),box-shadow .2s}
+.ptrack:hover #pSeek::-webkit-slider-thumb{transform:scale(1.25);margin-top:-4px;box-shadow:0 0 0 5px rgba(217,119,87,.35)}
+#pSeek:active::-webkit-slider-thumb{transform:scale(1.35)}
+#pSeek::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
+.ptime{flex:none;font:11.5px var(--mono);opacity:.75;min-width:84px;text-align:right;font-variant-numeric:tabular-nums}
+#subs span.in{animation:subin .38s cubic-bezier(.2,.7,.2,1)}
+@keyframes subin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#subs span{display:inline-block}
 /*@@LIVE_CSS@@*/
 </style></head>
 <body>
@@ -1230,6 +1270,14 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
     <div id="status"><span class="g">·</span><span class="s"></span><span class="t"></span></div>
     <div class="stagebtns"><button class="tbtn life" id="lifebtn" hidden title="Turn this picture into a running simulation">⚡<span>Bring it to life</span></button><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
     <div id="subs" class="off"><span></span></div>
+    <div id="player" class="off">
+      <button class="pb" id="pPrev" title="Previous sentence (←)"><svg viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5 9 12l10 7z"/></svg></button>
+      <button class="pb main" id="pPlay" title="Pause (Space)"></button>
+      <button class="pb" id="pNext" title="Next sentence (→)"><svg viewBox="0 0 24 24"><path d="M18 5v14"/><path d="m5 5 10 7-10 7z"/></svg></button>
+      <div class="ptrack"><div class="pticks" id="pTicks"></div><input type="range" id="pSeek" min="0" max="10000" value="0" aria-label="Narration position"></div>
+      <span class="ptime" id="pTime">0:00 / 0:00</span>
+      <button class="pb rate" id="pRate" title="Speed">1×</button>
+    </div>
     <div id="tip"></div>
     <div class="hint" id="hint"></div>
     <div class="kindtag" id="kindtag" hidden></div>
@@ -1810,9 +1858,16 @@ function toPng(svg) {
   });
 }
 
-/* ---------- narrator: voice + subtitles ---------- */
-// Subtitles are cut into short chunks and follow the voice: Gradium audio time, browser word boundaries, or reading pace.
+/* ---------- narrator: voice + subtitles + player ---------- */
+// One position (characters into the narration) drives everything: subtitles, the seek bar and the time.
+// Gradium audio can seek anywhere; the browser voice restarts from the sentence you seek to; without voice we just read.
 let audio = null, speakId = 0, subTick = null;
+const CPS = 15.5;  // characters per second at 1x, used when we have to estimate
+const N = {text: "", parts: [], starts: [], total: 1, mode: "wait", playing: false, ended: false, pos: 0, last: -1,
+           lastT: 0, seg: 0, segT0: 0, segPos: 0, gotB: false, rate: 1, scrubbing: false,
+           vis: 0, bPos: 0, bT: 0, aCT: 0, aT: 0};  // vis = smoothed position shown on the seek bar
+try { N.rate = parseFloat(localStorage.getItem("dz-rate")) || 1; } catch {}
+const RATES = [0.75, 1, 1.25, 1.5, 2];
 function chunks(text) {
   const out = [];
   text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/).forEach(sent => {
@@ -1827,57 +1882,171 @@ function chunks(text) {
 function showSub(text) {
   const box = $("subs"), span = box.querySelector("span");
   if (!text) { box.classList.add("off"); return; }
-  span.textContent = text; box.classList.remove("off");
+  if (span.textContent !== text || box.classList.contains("off")) {
+    span.textContent = text; span.classList.remove("in"); void span.offsetWidth; span.classList.add("in");
+  }
+  box.classList.remove("off");
 }
+function idxAt(pos) { let i = 0; while (i + 1 < N.starts.length && N.starts[i + 1] <= pos) i++; return i; }
 function stopSpeak() {
-  speakId++; clearInterval(subTick); showSub(null);
+  speakId++; cancelAnimationFrame(subTick); showSub(null);
   if (audio) { audio.pause(); audio = null; }
-  try { speechSynthesis.cancel(); } catch {}
+  N.seg++; try { speechSynthesis.cancel(); } catch {}
+  N.playing = false; N.text = ""; $("player").classList.add("off");
 }
 function prepareVoice(text) {
   if (!S.voice || !S.gradium || !text) return null;
   return fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})})
     .then(r => r.ok ? r.blob() : null).catch(() => null);
 }
-async function narrate(text, prepared) {
+async function narrate(text, prepared, from = 0) {
   stopSpeak(); if (!text) return;
-  const my = speakId, parts = chunks(text), starts = [];
-  let acc = 0; parts.forEach(p => { starts.push(acc); acc += p.length + 1; });
-  const total = acc, idxAt = pos => { let i = 0; while (i + 1 < starts.length && starts[i + 1] <= pos) i++; return i; };
-  let pos = 0, last = -1, done = false, clock = null;
-  const finish = () => { done = true; };
-  subTick = setInterval(() => {
-    if (my !== speakId) return clearInterval(subTick);
-    if (clock) pos = clock() * total;
-    const i = idxAt(pos); if (i !== last) { last = i; showSub(parts[i]); }
-    if (done || (clock && clock() >= 1)) { clearInterval(subTick); setTimeout(() => { if (my === speakId) showSub(null); }, 1800); }
-  }, 80);
-  showSub(parts[0]);
-  const reading = () => { const t0 = Date.now(), ms = Math.max(3000, text.split(" ").length / 2.6 * 1000); clock = () => (Date.now() - t0) / ms; };
-  if (!S.voice) return reading();
-  if (S.gradium) {
+  const my = speakId;
+  N.text = text; N.parts = chunks(text); N.starts = []; let acc = 0;
+  N.parts.forEach(p => { N.starts.push(acc); acc += p.length + 1; });
+  N.total = Math.max(1, acc); N.pos = N.vis = Math.min(from, N.total - 1); N.ended = false; N.last = -1; N.mode = "wait";
+  N.playing = true; N.lastT = performance.now();
+  buildTicks(); $("player").classList.remove("off"); setPlayIcon(); updatePlayer();
+  showSub(N.parts[idxAt(N.pos)]);
+  const loop = () => { if (my !== speakId) return; tickN(my); subTick = requestAnimationFrame(loop); };
+  subTick = requestAnimationFrame(loop);
+  if (S.voice && S.gradium) {
     try {
       const blob = await (prepared || prepareVoice(text));
       if (my !== speakId) return;
       if (blob) {
-        audio = new Audio(URL.createObjectURL(blob)); const a = audio;
-        a.onended = finish;
-        await a.play();
-        clock = () => (a.duration && isFinite(a.duration) ? a.currentTime / a.duration : 0);
+        const a = audio = new Audio(URL.createObjectURL(blob));
+        a.playbackRate = N.rate; a.preservesPitch = true;
+        a.onended = () => { if (my === speakId) endN(); };
+        await new Promise(r => { if (a.readyState >= 1) r(); else { a.onloadedmetadata = r; setTimeout(r, 1500); } });
+        if (my !== speakId) return;
+        N.mode = "audio";
+        if (isFinite(a.duration) && N.pos > 0) a.currentTime = N.pos / N.total * a.duration;
+        if (N.playing) a.play().catch(() => {});
         return;
       }
     } catch {}
     if (my !== speakId) return;
   }
-  try {
-    const u = new SpeechSynthesisUtterance(text); u.lang = "en-US"; u.rate = 1.02;
-    let gotBoundary = false;
-    u.onboundary = e => { gotBoundary = true; clock = null; pos = e.charIndex; };
-    u.onend = finish; u.onerror = finish;
-    speechSynthesis.speak(u);
-    setTimeout(() => { if (!gotBoundary && my === speakId && !done) reading(); }, 1500);  // some voices send no word events
-  } catch { reading(); }
+  if (S.voice && "speechSynthesis" in window) { N.mode = "tts"; if (N.playing) speakFrom(N.pos); return; }
+  N.mode = "read";
 }
+// The browser voice cannot seek inside an utterance, so we speak from the start of the sentence at `pos`.
+function speakFrom(pos) {
+  try { speechSynthesis.cancel(); } catch {}
+  const seg = ++N.seg, k = idxAt(pos), base = N.starts[k];
+  N.pos = N.vis = N.bPos = base; N.segPos = base; N.segT0 = N.bT = performance.now(); N.gotB = false;
+  const u = new SpeechSynthesisUtterance(N.parts.slice(k).join(" "));
+  u.lang = "en-US"; u.rate = Math.min(2, 1.02 * N.rate);
+  u.onboundary = e => { if (seg !== N.seg) return; N.gotB = true; N.pos = N.bPos = base + e.charIndex; N.bT = performance.now(); };
+  const fallback = () => { N.mode = "read"; N.pos = base; N.lastT = performance.now(); };  // no usable voice: keep reading
+  u.onend = () => { if (seg !== N.seg) return; if (performance.now() - N.segT0 < 400 && u.text.length > 20) fallback(); else endN(); };
+  u.onerror = e => { if (seg === N.seg && e.error !== "interrupted" && e.error !== "canceled") fallback(); };
+  try { speechSynthesis.speak(u); } catch { fallback(); }
+}
+function tickN(my) {
+  if (my !== speakId) return;
+  const now = performance.now(), dt = Math.min(0.1, (now - N.lastT) / 1000); N.lastT = now;
+  const speed = CPS * N.rate;  // characters per second
+  let target = N.pos;
+  if (N.playing) {
+    if (N.mode === "audio" && audio && isFinite(audio.duration) && audio.duration > 0) {
+      // the browser reports audio time in steps: carry it forward between reports
+      const ct = audio.currentTime; if (ct !== N.aCT) { N.aCT = ct; N.aT = now; }
+      const t = audio.paused ? ct : Math.min(audio.duration, N.aCT + (now - N.aT) / 1000 * N.rate);
+      N.pos = ct / audio.duration * N.total; target = t / audio.duration * N.total;
+    }
+    else if (N.mode === "read") { N.pos += speed * dt; target = N.pos; if (N.pos >= N.total) endN(); }
+    else if (N.mode === "tts") {
+      if (!N.gotB) { N.pos = Math.min(N.total - 1, N.segPos + speed * (now - N.segT0) / 1000); target = N.pos; }
+      else target = Math.min(N.bPos + speed * (now - N.bT) / 1000, N.bPos + 30, N.total);  // glide between words
+    }
+  }
+  // ease the visible position toward the target; far jumps (seek) snap
+  if (Math.abs(target - N.vis) > N.total * 0.2) N.vis = target;
+  else N.vis += (target - N.vis) * (1 - Math.exp(-dt / 0.12));
+  if (N.scrubbing || N.ended) return;
+  const i = idxAt(N.pos); if (i !== N.last) { N.last = i; showSub(N.parts[i]); }
+  updatePlayer(N.vis);
+}
+function endN() {
+  N.playing = false; N.ended = true; N.pos = N.vis = N.total; setPlayIcon(); updatePlayer();
+  setTimeout(() => { if (N.ended) showSub(null); }, 1800);
+}
+function playN() {
+  if (!N.text) return;
+  if (N.ended) { N.ended = false; N.pos = N.vis = 0; N.last = -1; }
+  N.playing = true; N.lastT = performance.now();
+  if (N.mode === "audio" && audio) { if (isFinite(audio.duration)) audio.currentTime = N.pos / N.total * audio.duration; audio.play().catch(() => {}); }
+  else if (N.mode === "tts") speakFrom(N.pos);
+  showSub(N.parts[idxAt(N.pos)]); setPlayIcon();
+}
+function pauseN() {
+  N.playing = false;
+  if (N.mode === "audio" && audio) audio.pause();
+  else if (N.mode === "tts") { N.seg++; try { speechSynthesis.cancel(); } catch {} }
+  setPlayIcon();
+}
+function toggleN() { if (N.playing) pauseN(); else playN(); }
+function seekN(pos) {
+  if (!N.text) return;
+  pos = Math.max(0, Math.min(N.total - 1, pos)); N.ended = false; N.pos = N.vis = pos; N.last = -1;
+  if (N.mode === "audio" && audio && isFinite(audio.duration)) audio.currentTime = pos / N.total * audio.duration;
+  else if (N.mode === "tts" && N.playing) speakFrom(pos);
+  N.aCT = -1; showSub(N.parts[idxAt(N.pos)]); updatePlayer();
+}
+function stepN(dir) {  // previous / next sentence; "previous" first goes back to the start of the current one
+  if (!N.text) return;
+  let i = idxAt(Math.min(N.pos, N.total - 1));
+  if (dir < 0) { if (N.pos - N.starts[i] < CPS * N.rate * 1.2 && i > 0) i--; }
+  else { if (i + 1 >= N.starts.length) return; i++; }
+  seekN(N.starts[i]); if (!N.playing) playN();
+}
+function setRate(r) {
+  N.rate = r; try { localStorage.setItem("dz-rate", r); } catch {}
+  if (audio) audio.playbackRate = r;
+  if (N.mode === "tts" && N.playing) speakFrom(N.pos);
+  $("pRate").textContent = (r === 1 ? "1" : String(r)) + "×"; updatePlayer();
+}
+function fmtT(sec) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); }
+function durationS() { return N.mode === "audio" && audio && isFinite(audio.duration) ? audio.duration : N.total / CPS; }
+function updatePlayer(pos = N.vis) {
+  const f = Math.max(0, Math.min(1, pos / N.total));
+  if (!N.scrubbing) $("pSeek").value = Math.round(f * 10000);
+  $("pSeek").style.setProperty("--f", (f * 100) + "%");
+  $("pTime").textContent = fmtT(f * durationS()) + " / " + fmtT(durationS());
+}
+function setPlayIcon() {
+  const want = N.playing ? "pause" : "play"; if ($("pPlay").dataset.icon === want) return;
+  $("pPlay").dataset.icon = want; $("pPlay").classList.remove("pop"); void $("pPlay").offsetWidth; $("pPlay").classList.add("pop");
+  $("pPlay").innerHTML = N.playing ? '<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+                                   : '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>';
+  $("pPlay").title = (N.playing ? "Pause" : "Play") + " (Space)";
+}
+function buildTicks() {  // a small mark at the start of every subtitle sentence
+  const t = $("pTicks"); t.innerHTML = "";
+  N.starts.slice(1).forEach(st => { const d = el("i"); d.style.left = (st / N.total * 100) + "%"; t.appendChild(d); });
+}
+(() => {
+  const seek = $("pSeek");
+  seek.addEventListener("input", () => {  // scrubbing: preview the subtitle where you would land
+    N.scrubbing = true; const pos = seek.value / 10000 * N.total;
+    showSub(N.parts[idxAt(Math.min(pos, N.total - 1))]); updatePlayer(pos);
+  });
+  seek.addEventListener("change", () => { N.scrubbing = false; seekN(seek.value / 10000 * N.total); if (!N.playing) playN(); });
+  $("pPlay").onclick = toggleN;
+  $("pPrev").onclick = () => stepN(-1);
+  $("pNext").onclick = () => stepN(1);
+  $("pRate").onclick = () => setRate(RATES[(RATES.indexOf(N.rate) + 1) % RATES.length] || 1);
+  $("pRate").textContent = (N.rate === 1 ? "1" : String(N.rate)) + "×";
+  document.addEventListener("keydown", e => {
+    if (!N.text || (typeof LIVE !== "undefined" && LIVE.on)) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+    if (e.code === "Space") { e.preventDefault(); toggleN(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); stepN(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); stepN(1); }
+  });
+})();
 
 /* ---------- voice in (browser speech recognition) ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1984,7 +2153,10 @@ $("restart").onclick = () => {
   $("start").classList.remove("gone"); $("crumbs").innerHTML = ""; $("kindtag").hidden = true; $("replay").hidden = true; $("lifebtn").hidden = true; $("back").disabled = true; hint(null);
   msgs.innerHTML = ""; welcome(); renderTree(); $("topic").value = ""; $("topic").focus();
 };
-$("sound").onclick = () => { S.voice = !S.voice; $("sound").classList.toggle("on", S.voice); if (!S.voice) { if (audio) audio.pause(); try { speechSynthesis.cancel(); } catch {} } };
+$("sound").onclick = () => {
+  S.voice = !S.voice; $("sound").classList.toggle("on", S.voice);
+  if (N.text) { const t = N.text, p = N.pos, playing = N.playing && !N.ended; narrate(t, null, p); if (!playing) pauseN(); }
+};
 document.querySelectorAll("#qhelp button").forEach(b => b.onclick = () => { $("ta").value = b.dataset.q; send(); });
 EXAMPLES.forEach(x => { const b = el("button", "chip"); b.textContent = x; b.onclick = () => startTopic(x); $("examples").appendChild(b); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S.cur && document.activeElement !== $("ta")) { if (LIVE.on) stopLive(); else zoomOut(); } });
@@ -2015,7 +2187,8 @@ LIVE_CSS = r"""
 #vp.live .layer.current{inset:0 296px 200px 0;padding:22px 22px 14px}
 #vp.live .layer.current svg{touch-action:none}
 #vp.live .hint,#vp.live .kindtag{display:none}
-#vp.live #subs{bottom:214px;left:calc(50% - 148px);max-width:min(600px,58%)}
+#vp.live #subs{bottom:256px;left:calc(50% - 148px);max-width:min(600px,58%)}
+#vp.live #player{bottom:206px;left:calc(50% - 148px);width:min(580px,56%)}
 #vp.live #subs span{font-size:15.5px}
 #vp.live .stagebtns{right:308px}
 .lv-side{position:absolute;right:12px;top:12px;bottom:12px;width:272px;overflow:auto;background:var(--side);border:1px solid var(--border);border-radius:14px;padding:14px;z-index:3;display:flex;flex-direction:column;gap:12px}
@@ -2778,6 +2951,10 @@ def main():
     url = f"http://localhost:{server.server_address[1]}"
     print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash')}   "
           f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
+    if (WEB_DIST / "index.html").is_file():
+        print(f"UI: React app from web/dist (classic page: {url}/classic)")
+    else:
+        print("UI: classic page. For the React app: cd web && npm install && npm run build, then restart.")
     if not os.environ.get("DEEPZOOM_NO_BROWSER"):
         webbrowser.open(url)
     server.serve_forever()

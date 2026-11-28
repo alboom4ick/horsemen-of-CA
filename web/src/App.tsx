@@ -1,0 +1,60 @@
+import {useEffect, useState} from "react";
+import {welcome, zoomOut} from "./app/controller";
+import {hasNarration, stepN, toggleN} from "./engine/narrator";
+import {api} from "./lib/api";
+import {LIVE, setPlaying} from "./live/engine";
+import {stopLive} from "./live/liveController";
+import {useStore} from "./store/store";
+import {Chat} from "./components/Chat";
+import {Journey} from "./components/Journey";
+import {Stage} from "./components/Stage";
+import {TopBar} from "./components/TopBar";
+
+export function App() {
+  useEffect(() => {
+    welcome();
+    api.config().then(c => useStore.setState({gradium: c.gradium, model: c.model})).catch(() => {});
+  }, []);
+  useShortcuts();
+  return (
+    <>
+      <section className="stage">
+        <TopBar />
+        <Stage />
+        <Journey />
+      </section>
+      <Chat />
+      <Toast />
+    </>
+  );
+}
+
+function Toast() {
+  const t = useStore(s => s.toast);
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!t) return;
+    setShow(true); const h = setTimeout(() => setShow(false), 1800);
+    return () => clearTimeout(h);
+  }, [t]);
+  return <div className={"toast" + (show ? " show" : "")}>{t?.text}</div>;
+}
+
+/** Esc: leave LIVE or zoom out. Space: pause LIVE, else the narrator. ←/→: previous/next sentence. */
+function useShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (document.activeElement as HTMLElement | null)?.tagName || "";
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+      if (e.key === "Escape" && useStore.getState().cur && !typing) { if (LIVE.on) stopLive(); else zoomOut(); return; }
+      if (typing) return;
+      if (e.code === "Space" && LIVE.on && tag !== "BUTTON") { e.preventDefault(); setPlaying(!LIVE.playing); return; }
+      if (LIVE.on || !hasNarration()) return;
+      if (e.code === "Space") { e.preventDefault(); toggleN(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); stepN(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); stepN(1); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+}

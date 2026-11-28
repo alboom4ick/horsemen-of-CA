@@ -52,7 +52,9 @@ Return ONLY a JSON object:
  "picture_kind": "drawing" | "diagram" | "chart" | "map",
  "picture_prompt": "the exact request for Espresso",
  "zoom_targets": ["4-7 parts or aspects that will be labelled in the picture and are worth zooming into next"],
- "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}]}
+ "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}],
+ "wider": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing" | "diagram" | "chart" | "map"}],
+ "contains_label": "only for a zoom-OUT level: the exact label text that names the previous subject in this picture, else empty"}
 
 Content rules:
 - Accuracy first. Only well-established facts that a textbook or encyclopedia would state. No myths, no invented numbers. If unsure, leave it out.
@@ -62,6 +64,9 @@ Content rules:
 - directions: EXACTLY 3 ways to go deeper from THIS level. They are fixed for this level and shown every time the learner asks to
   zoom in, so make them the 3 best: clearly different angles (structure inside, how it works, history, numbers, where in the world,
   an even smaller scale), each deeper than this level, different picture kinds when that makes sense.
+- wider: EXACTLY 2 ways to zoom OUT to the bigger picture this level's subject belongs to. Each must be a bigger whole whose
+  picture can show this subject as one labelled part. Example for a human eye: "The human head" (the body part it sits in) and
+  "Eye and brain" (the visual pathway: eye, optic nerve, brain). Prefer the most natural physical container first.
 - Every level goes one step deeper or into a new angle compared with the path so far. Never repeat a previous level.
 - Depth has no fixed end: finer scales (object -> part -> tissue -> cell -> molecule -> atom) or deeper context (mechanism, history, data, geography).
 
@@ -81,6 +86,11 @@ with exactly 3 options. They must fit this topic and the current depth, go deepe
 angles (for example structure inside, how it works, history, numbers, where in the world, an even smaller scale), and use
 different picture kinds when that makes sense. Only angles that can be explained with well-established facts."""
 
+SYSTEM_WIDER = """You suggest how to zoom OUT in DEEP ZOOM, an educational explorer where every level is one labelled picture.
+Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing"|"diagram"|"chart"|"map"}]}
+with exactly 2 options: bigger wholes that CONTAIN the current level's subject as a labelled part. Put the most natural physical
+container first (eye -> the human head), then a system or context it belongs to (eye -> eye and brain)."""
+
 SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
 picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
 impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
@@ -90,6 +100,10 @@ ACTIONS = {
     "start": 'Create the first level: an inviting overview picture of "{value}" with its main parts labelled.',
     "part": 'The learner clicked the label "{value}" in the current picture. Zoom into "{value}": show it in more detail, one level deeper.',
     "option": 'The learner chose this direction: "{value}". Create that level.',
+    "wider": ('The learner zoomed OUT from "{current}" to see the bigger picture: "{value}". Create a WIDER level that contains '
+              '"{current}" as one of its labelled parts. In picture_prompt name that part with a short, plain label (for example '
+              '"Eye") and list it among the labels; put exactly that label text in contains_label. The narration explains how '
+              '"{current}" fits into this bigger whole. directions must go into parts of this bigger whole.'),
     "question": ('The learner asked: "{value}". Start the narration with an accurate, direct answer, then continue the story. '
                  "The picture must show the answer."),
 }
@@ -139,6 +153,8 @@ MODEL
   {"when": "y <= 0 && vy < 0", "set": {"vy": "-e*vy", "y": "0"}}. "set" may only assign state ids. "say" is a short spoken remark.
 
 BINDINGS (how the picture moves)
+- Keys ending in -2, -3 … are SEPARATE objects that share a name (see "note"): two crates, two wheels, left and right shoe.
+  Use their bbox and the picture to decide, object by object, what really moves. A bystander object stays unbound.
 - "part" MUST be one of the PARTS keys, exactly as given. Bind only what changes. Parts that move together (bob and string) each get
   their own binding with the same expr and origin. Leave static parts (ceiling, ground, axes, ghost outlines) unbound.
 - attr: translateX, translateY (SVG units), rotate (degrees about "origin"), scale / scaleX / scaleY (factor about "origin"),
@@ -159,15 +175,17 @@ BINDINGS (how the picture moves)
   [116,320] is 20 degrees to the right, so theta = 0.349). The engine uses that pose as the reference, so write ABSOLUTE
   expressions ("deg(theta)", "y*120", "1 + x/0.4") and just make "drawn" match the picture. If "drawn" is omitted it equals init.
 - Convert metres to SVG units with a scale read from the geometry (a 340-unit string that is L = 1 m means 340 units per metre).
-  Typical motion should span 5-30% of the viewBox and stay inside it.
+  Typical motion should span 5-30% of the viewBox and stay inside it. The camera widens a little when a part leaves the
+  frame, but motion that never ends (a pushed crate, a rolling cart) needs an event that stops it or starts the run again
+  before it has travelled about one viewBox width. Text labels follow their parts automatically: never bind them.
 - Springs, ropes and rods between a fixed point and a moving part: scale them about the fixed end so they stay attached,
   e.g. scaleY "(rest_len_px + y*px_per_m) / rest_len_px" with origin at the fixed end.
 - Existing arrow parts (force arrows in a free-body diagram): scale them about their tail with the force magnitude.
 - The learner can grab any part whose transform depends on a state variable or a parameter, so bind the main objects to state.
 
 EXTRAS (optional, use what teaches)
-- vectors: up to 4 live arrows drawn on top: "at" is a PARTS key or [x, y]; "dx", "dy" in SVG units (dy positive = down),
-  scaled so a typical arrow is 30-120 units long. Do not add vectors that duplicate arrow parts already in the picture.
+- vectors: up to 4 live arrows drawn on top: "at" is a PARTS key (preferred: the arrow then travels with that part) or a fixed
+  [x, y]; "dx", "dy" in SVG units (dy positive = down), scaled so a typical arrow is 30-120 units long. Short labels ("Push"). Do not add vectors that duplicate arrow parts already in the picture.
 - trails: the path traced by a moving part (projectiles, pendulums, orbits).
 - flows: {"along": "<PARTS key whose shape is a line or path>", "speed": "expr, units/s", "count": 10, "color": "#hex"}:
   dots running along a path (blood, water, electric current).
@@ -319,7 +337,7 @@ def api_level(req):
     kind = action.get("type", "start")
     value = str(action.get("value", "")).strip()[:300]
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
-            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value)}")
+            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}")
     lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
@@ -327,14 +345,20 @@ def api_level(req):
     lvl["picture_kind"] = lvl.get("picture_kind") if lvl.get("picture_kind") in ("drawing", "diagram", "chart", "map") else "diagram"
     lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:8]
     lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
+    lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
+    lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
     return lvl
 
 
 def api_options(req):
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
             f"CURRENT LEVEL: {(req.get('path') or ['?'])[-1]}")
-    opts = gemini(SYSTEM_OPTIONS, [{"text": user}]).get("options") or []
-    return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:3]}
+    if req.get("mode") == "wider":
+        system, n = SYSTEM_WIDER, 2
+    else:
+        system, n = SYSTEM_OPTIONS, 3
+    opts = gemini(system, [{"text": user}]).get("options") or []
+    return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:n]}
 
 
 def api_draw(req):
@@ -381,7 +405,7 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
 STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
 ORIGINS = ("center", "top", "bottom", "left", "right")
-SIM_VERSION = 6   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+SIM_VERSION = 7   # bump to invalidate cached SimSpecs when the schema or the prompt changes
 
 
 def check_expr(src, names):
@@ -676,7 +700,7 @@ def clean_parts(req):
     for p in (req.get("parts") or [])[:60]:
         if isinstance(p, dict) and isinstance(p.get("key"), str) and p["key"]:
             parts.append({"key": p["key"][:60], "name": str(p.get("name") or "")[:80], "label": str(p.get("label") or "")[:80],
-                          "bbox": p.get("bbox"), "shapes": (p.get("shapes") or [])[:6]})
+                          "note": str(p.get("note") or "")[:120], "bbox": p.get("bbox"), "shapes": (p.get("shapes") or [])[:6]})
     return parts
 
 
@@ -923,7 +947,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .crumbs button.cur{color:var(--text);font-weight:500}
 .crumbs .sep{color:var(--faint)}
 .top .sp{flex:1}
-.tbtn{display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
+.tbtn{flex:none;white-space:nowrap;display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
 .tbtn:hover{color:var(--text);border-color:var(--faint)}
 .tbtn:disabled{opacity:.4;cursor:default}
 .tbtn.on{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
@@ -1004,6 +1028,19 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .qhelp button:hover{color:var(--text);border-color:var(--faint)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);background:var(--text);color:var(--bg);padding:7px 14px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:9}
 .toast.show{opacity:1;transform:translateX(-50%)}
+/* part highlight on label hover */
+.layer svg > *{transition:opacity .22s ease}
+.layer svg.hl-on > :not(.hl-layer){opacity:.22}
+.hl-layer{pointer-events:none}
+.zp{cursor:pointer}
+.hl-target{filter:drop-shadow(0 0 5px rgba(217,119,87,.95)) drop-shadow(0 0 14px rgba(217,119,87,.55));animation:hlpulse 1.3s ease-in-out infinite}
+.hl-target,.hl-target *{stroke:#D97757!important;stroke-width:2.5px!important;vector-effect:non-scaling-stroke;stroke-opacity:1!important}
+.hl-leader{stroke:#D97757!important;stroke-width:2px!important;vector-effect:non-scaling-stroke;stroke-dasharray:none!important}
+.hl-label{fill:#C6613F!important;font-weight:700!important}
+@keyframes hlpulse{50%{filter:drop-shadow(0 0 2px rgba(217,119,87,.9)) drop-shadow(0 0 8px rgba(217,119,87,.35))}}
+#tip{position:absolute;transform:translate(-50%,-100%) translateY(4px);background:var(--text);color:#fff;padding:6px 11px 7px;border-radius:9px;font-size:13px;font-weight:500;pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;z-index:6;white-space:nowrap;box-shadow:var(--shadow);text-align:center}
+#tip.show{opacity:1;transform:translate(-50%,-100%)}
+#tip small{display:block;font-weight:400;font-size:11px;opacity:.65}
 /* subtitles */
 #subs{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
 #subs.off{opacity:0}
@@ -1022,18 +1059,51 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .lvl .r .k{color:var(--accent-2)}
 .lvl .r b{font:500 15px var(--serif);flex:1}
 .lvl .r small{color:var(--faint);font-size:12px}
+.opts.wider .opt{border-style:dashed}.opts.wider .opt .ic{color:#4F7F45}
 .opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
-/* journey tree */
-#tree{flex:1;overflow:auto;padding:14px 12px}
-#tree ul{list-style:none;margin:0;padding-left:16px;border-left:1px solid var(--border);margin-left:10px}
-#tree>ul{padding-left:0;border:0;margin-left:0}
-#tree li{margin:2px 0}
-#tree .tn{display:flex;align-items:center;gap:7px;width:100%;border:0;background:transparent;padding:5px 8px;border-radius:8px;text-align:left;color:var(--muted)}
-#tree .tn:hover{background:var(--hover);color:var(--text)}
-#tree .tn.onpath{color:var(--text)}
-#tree .tn.cur{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent-2);font-weight:500}
-#tree .tn .via{font:11px var(--mono);color:var(--faint);margin-left:auto}
-#tree .empty{color:var(--faint);text-align:center;margin-top:30px;font-size:13px}
+/* journey map — node editor look (DaVinci Resolve) */
+#journey{flex:none;height:min(38vh,330px);margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#1c1c1e;border:1px solid #2c2c2f;display:flex;flex-direction:column;transition:height .3s ease,margin .3s,opacity .3s;box-shadow:var(--shadow)}
+body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
+.jhead{height:34px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px 0 14px;background:#242426;border-bottom:1px solid #303033;color:#c9c9cc;font-size:12px}
+.jhead b{color:#ececef;font-weight:600;letter-spacing:.02em}
+.jhead .jsub{color:#77777c;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
+.jhead .leg{display:flex;align-items:center;gap:5px;color:#8e8e93}
+.jhead .leg i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.l-part,.edge.via-part{--c:#E8955E}.l-option,.edge.via-option{--c:#5FB3D9}.l-question,.edge.via-question{--c:#B48BE0}.l-out,.edge.via-out{--c:#7CC77A}
+.jhead .leg i{background:var(--c)}
+.jhead .sp{flex:1}
+#gcount{color:#77777c;font-family:var(--mono);font-size:11px}
+.jhead button{border:1px solid #3a3a3e;background:#2c2c2f;color:#c9c9cc;border-radius:6px;padding:2px 10px;font-size:12px}
+.jhead button:hover{background:#38383c;color:#fff}
+#gview{position:relative;flex:1;overflow:hidden;cursor:grab;background-color:#1c1c1e;background-image:radial-gradient(#323236 1px,transparent 1px);background-size:18px 18px}
+#gview.grab{cursor:grabbing}
+#gworld{position:absolute;left:0;top:0;transform-origin:0 0}
+#gempty{position:absolute;inset:0;display:grid;place-items:center;color:#6b6b70;font-size:13px;pointer-events:none}
+.gedges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.edge{fill:none;stroke:var(--c,#888);stroke-width:2;opacity:.45}
+.edge.onpath{opacity:1;stroke-width:2.6}
+.edge.pending{stroke-dasharray:6 5;animation:dash 1s linear infinite;opacity:.9}
+@keyframes dash{to{stroke-dashoffset:-22}}
+.gn{position:absolute;width:172px;height:132px;background:#2a2a2d;border:1px solid #3c3c40;border-radius:8px;color:#d8d8dc;cursor:pointer;display:flex;flex-direction:column;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:border-color .15s,box-shadow .15s}
+.gn:hover{border-color:#6a6a70}
+.gn.onpath{border-color:#55555b}
+.gn.cur{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent),0 4px 14px rgba(0,0,0,.5)}
+.gn.pending{border-style:dashed;cursor:default}
+.gn .port{position:absolute;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#1c1c1e;border:2px solid #8a8a90}
+.gn .port.in{left:-5.5px}.gn .port.out{right:-5.5px}
+.gn.cur .port{border-color:var(--accent)}
+.gh{display:flex;align-items:center;gap:6px;padding:5px 8px 4px;font-size:11.5px;min-width:0}
+.gh .num{font:600 10.5px var(--mono);color:#1c1c1e;background:#a8a8ae;border-radius:3px;padding:0 4px}
+.gn.cur .gh .num{background:var(--accent);color:#fff}
+.gh .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gh .vok{color:#7cc77a}.gh .vwarn{color:#e3a84f}
+.gthumb{flex:1;margin:0 6px;border-radius:4px;background:#f6f5f1;overflow:hidden;display:grid;place-items:center;min-height:0}
+.gthumb img{width:100%;height:100%;object-fit:contain;display:block}
+.gn.pending .gthumb{background:#232326}
+.gwait{color:#8a8a90;font-size:11.5px;animation:bl 1.2s infinite}
+.gf{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 5px;font:10.5px var(--mono);color:#8a8a90}
+.gf .via{color:var(--c,#8a8a90)}
+.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-out{--c:#7CC77A}.gf .via-start{--c:#c9c9cc}
 @media (max-width:900px){aside{width:330px}}
 /*@@LIVE_CSS@@*/
 </style></head>
@@ -1044,6 +1114,7 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
     <nav class="crumbs" id="crumbs"></nav>
     <span class="sp"></span>
     <button class="tbtn" id="back" disabled title="Zoom out to the previous level"><svg class="i" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M7.5 10.5h6"/></svg>Zoom out</button>
+    <button class="tbtn on" id="journeyBtn" title="Show or hide the journey map"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1"/><rect x="15" y="4" width="6" height="5" rx="1"/><rect x="15" y="15" width="6" height="5" rx="1"/><path d="M9 6.5h6M12 6.5v11h3"/></svg>Journey</button>
     <button class="tbtn on" id="sound" title="Narration on/off"><svg class="i" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span>Voice</span></button>
     <button class="tbtn" id="restart" title="New topic"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New topic</button>
   </div>
@@ -1059,16 +1130,25 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
     <div id="status"><span class="g">·</span><span class="s"></span><span class="t"></span></div>
     <div class="stagebtns"><button class="tbtn life" id="lifebtn" hidden title="Turn this picture into a running simulation">⚡<span>Bring it to life</span></button><button class="tbtn" id="replay" hidden title="Replay narration"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Replay</button></div>
     <div id="subs" class="off"><span></span></div>
+    <div id="tip"></div>
     <div class="hint" id="hint"></div>
     <div class="kindtag" id="kindtag" hidden></div>
 <!--@@LIVE_HTML@@-->
   </div>
+  <div id="journey">
+    <div class="jhead">
+      <b>Journey</b><span class="jsub">node map</span>
+      <span class="leg"><i class="l-part"></i>label</span><span class="leg"><i class="l-option"></i>zoom in</span><span class="leg"><i class="l-question"></i>question</span><span class="leg"><i class="l-out"></i>zoom out</span>
+      <span class="sp"></span><span id="gcount"></span>
+      <button id="gfit" title="Fit all nodes">Fit</button><button id="gclose" title="Hide">▾</button>
+    </div>
+    <div id="gview"><div id="gworld"></div><div id="gempty">Your journey will grow here — every picture becomes a node.</div></div>
+  </div>
 </section>
 
 <aside>
-  <div class="chead"><div class="tabs"><button class="on" data-tab="msgs">Chat</button><button data-tab="tree">Journey</button></div><span class="sp"></span><small id="model"></small></div>
+  <div class="chead">Guide<span class="sp"></span><small id="model"></small></div>
   <div id="msgs"></div>
-  <div id="tree" hidden></div>
   <div class="qhelp" id="qhelp"><button data-q="zoom in">zoom in</button><button data-q="zoom out">zoom out</button><button data-q="bring it to life">⚡ bring it to life</button><button data-q="experiments">🧪 experiments</button><button data-q="Why is this important?">why is this important?</button></div>
   <form class="composer" id="chatform">
     <input id="ta" placeholder="Ask anything, or type “zoom in”…" autocomplete="off">
@@ -1091,7 +1171,7 @@ const ICON = {
   warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
   flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 15h9"/>',
 };
-const VIA = {start: "", part: "label", option: "zoom in", question: "question", experiment: "experiment"};
+const VIA = {start: "", part: "label", option: "zoom in", question: "question", out: "zoom out", experiment: "experiment"};
 const icon = (n, c = "i") => `<svg class="${c}" viewBox="0 0 24 24">${ICON[n] || ICON.diagram}</svg>`;
 
 const S = {topic: null, nodes: {}, order: [], cur: null, busy: false, voice: true, gradium: false, seq: 0, rec: null};
@@ -1155,6 +1235,7 @@ function setVerify(node) {
     }
   });
   if (node.id === S.cur) kindTag(node);
+  renderGraph();
 }
 function kindTag(node) {
   const kt = $("kindtag"); kt.hidden = false;
@@ -1163,33 +1244,179 @@ function kindTag(node) {
   kt.innerHTML = `${node.picture_kind} · Espresso${mark}`;
 }
 
-/* ---------- journey tree ---------- */
-function renderTree() {
-  const t = $("tree"); t.innerHTML = "";
-  const roots = S.order.map(id => S.nodes[id]).filter(n => !n.parent);
-  if (!roots.length) { t.innerHTML = '<div class="empty">Your journey will grow here.<br>Every level you visit becomes a branch.</div>'; return; }
-  const path = new Set(chain(S.nodes[S.cur]).map(n => n.id));
-  const build = parentId => {
-    const ul = el("ul");
-    S.order.map(id => S.nodes[id]).filter(n => n.parent === parentId).forEach(n => {
-      const li = el("li");
-      const b = el("button", "tn" + (n.id === S.cur ? " cur" : path.has(n.id) ? " onpath" : ""), icon(n.picture_kind));
-      b.appendChild(document.createTextNode(n.title));
-      if (VIA[n.via]) b.appendChild(el("span", "via", VIA[n.via]));
-      b.onclick = () => { if (n.id !== S.cur && n.svg) navigate(n.id); };
-      li.appendChild(b);
-      if (S.order.some(id => S.nodes[id].parent === n.id)) li.appendChild(build(n.id));
-      ul.appendChild(li);
-    });
-    return ul;
+/* ---------- journey map: a node editor in the style of DaVinci Resolve ---------- */
+// Tidy tree left -> right: depth is the column, leaves take rows, a parent sits in the middle of its children.
+const G = {k: 0.85, tx: 30, ty: 30, open: true, userMovedAt: 0};
+const NW = 172, NH = 132, GX = 64, GY = 22;
+function layout() {
+  const kids = id => S.order.filter(x => S.nodes[x].parent === id);
+  const pos = {}; let row = 0;
+  const place = (id, depth) => {
+    const k = kids(id);
+    if (!k.length) pos[id] = {c: depth, r: row++};
+    else { k.forEach(c => place(c, depth + 1)); const rs = k.map(c => pos[c].r); pos[id] = {c: depth, r: (Math.min(...rs) + Math.max(...rs)) / 2}; }
   };
-  t.appendChild(build(null));
+  kids(null).forEach(r => place(r, 0));
+  for (const id in pos) { pos[id].x = pos[id].c * (NW + GX); pos[id].y = pos[id].r * (NH + GY); }
+  return pos;
 }
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
-  $("msgs").hidden = b.dataset.tab !== "msgs"; $("tree").hidden = b.dataset.tab !== "tree";
-  if (b.dataset.tab === "tree") renderTree();
-});
+function svgThumb(svg) { return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); }
+function renderTree() { renderGraph(); }
+function renderGraph() {
+  const world = $("gworld"); if (!world) return;
+  const pos = layout(), ids = Object.keys(pos);
+  $("gempty").hidden = ids.length > 0;
+  $("gcount").textContent = ids.length ? `${ids.length} node${ids.length > 1 ? "s" : ""}` : "";
+  const path = new Set(chain(S.nodes[S.cur]).map(n => n.id));
+  let maxX = 0, maxY = 0; ids.forEach(id => { maxX = Math.max(maxX, pos[id].x + NW); maxY = Math.max(maxY, pos[id].y + NH); });
+  let edges = "";
+  ids.forEach(id => {
+    const n = S.nodes[id]; if (!n.parent || !pos[n.parent]) return;
+    const a = pos[n.parent], b = pos[id];
+    const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, dx = Math.max(30, (x2 - x1) / 2);
+    edges += `<path class="edge via-${n.edgeVia || n.via}${path.has(id) ? " onpath" : ""}${n.state !== "done" ? " pending" : ""}" d="M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}"/>`;
+  });
+  world.innerHTML = `<svg class="gedges" width="${maxX + 40}" height="${maxY + 40}">${edges}</svg>`;
+  ids.forEach((id, i) => {
+    const n = S.nodes[id], p = pos[id];
+    const num = String(S.order.indexOf(id) + 1).padStart(2, "0");
+    const cls = "gn" + (id === S.cur ? " cur" : path.has(id) ? " onpath" : "") + (n.state !== "done" ? " pending" : "");
+    const d = el("div", cls); d.style.left = p.x + "px"; d.style.top = p.y + "px";
+    const v = n.verify, chk = v && v !== "pending" ? (v.ok ? '<span class="vok" title="Fact-checked by Gemini">✓</span>' : '<span class="vwarn" title="Gemini flagged issues">⚠</span>') : "";
+    d.innerHTML = `<i class="port in"></i><i class="port out"></i>
+      <div class="gh"><span class="num">${num}</span><span class="t"></span>${chk}</div>
+      <div class="gthumb">${n.svg ? `<img alt="" src="${svgThumb(n.svg)}">` : `<span class="gwait">${n.state === "planning" ? "Planning…" : "Drawing…"}</span>`}</div>
+      <div class="gf"><span class="via via-${n.via}">${n.via === "start" ? "topic" : VIA[n.via]}</span><span class="kind">${n.picture_kind || ""}</span></div>`;
+    d.querySelector(".t").textContent = n.title;
+    d.title = (n.via === "question" ? "Q: " : n.via === "part" ? "Label: " : n.via === "option" ? "Zoom in: " : "Topic: ") + (n.viaText || n.title);
+    d.onclick = () => { if (id !== S.cur && n.svg) navigate(id); };
+    world.appendChild(d);
+  });
+  if (Date.now() - G.userMovedAt > 6000 && S.cur && pos[S.cur]) focusNode(pos[S.cur]);
+  applyView();
+}
+function applyView(anim) {
+  const w = $("gworld"); w.style.transition = anim ? "transform .45s cubic-bezier(.2,.7,.2,1)" : "none";
+  w.style.transform = `translate(${G.tx}px,${G.ty}px) scale(${G.k})`;
+}
+function focusNode(p) {  // keep the current node in view, without fighting the user
+  const v = $("gview").getBoundingClientRect(); if (!v.width) return;
+  const sx = p.x * G.k + G.tx, sy = p.y * G.k + G.ty;
+  if (sx < 20 || sy < 10 || sx + NW * G.k > v.width - 20 || sy + NH * G.k > v.height - 10) {
+    G.tx = v.width / 2 - (p.x + NW / 2) * G.k; G.ty = v.height / 2 - (p.y + NH / 2) * G.k; applyView(true);
+  }
+}
+function fitGraph() {
+  const pos = layout(), ids = Object.keys(pos), v = $("gview").getBoundingClientRect();
+  if (!ids.length || !v.width) return;
+  const maxX = Math.max(...ids.map(i => pos[i].x + NW)), maxY = Math.max(...ids.map(i => pos[i].y + NH));
+  G.k = Math.max(.25, Math.min(1, (v.width - 60) / maxX, (v.height - 40) / maxY));
+  G.tx = (v.width - maxX * G.k) / 2; G.ty = (v.height - maxY * G.k) / 2; applyView(true);
+}
+(() => {  // pan by dragging the background, zoom with the wheel around the pointer
+  const view = $("gview"); let drag = null;
+  view.addEventListener("pointerdown", e => { if (e.target.closest(".gn")) return; drag = {x: e.clientX - G.tx, y: e.clientY - G.ty}; view.setPointerCapture(e.pointerId); view.classList.add("grab"); });
+  view.addEventListener("pointermove", e => { if (!drag) return; G.tx = e.clientX - drag.x; G.ty = e.clientY - drag.y; G.userMovedAt = Date.now(); applyView(); });
+  view.addEventListener("pointerup", () => { drag = null; view.classList.remove("grab"); });
+  view.addEventListener("wheel", e => {
+    e.preventDefault(); const r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k = Math.max(.25, Math.min(1.6, G.k * Math.exp(-e.deltaY * 0.0015)));
+    G.tx = mx - (mx - G.tx) * k / G.k; G.ty = my - (my - G.ty) * k / G.k; G.k = k; G.userMovedAt = Date.now(); applyView();
+  }, {passive: false});
+  $("gfit").onclick = () => { G.userMovedAt = Date.now(); fitGraph(); };
+  const toggle = () => { G.open = !G.open; document.body.classList.toggle("journey-closed", !G.open); $("journeyBtn").classList.toggle("on", G.open); if (G.open) setTimeout(renderGraph, 320); };
+  $("journeyBtn").onclick = toggle; $("gclose").onclick = toggle;
+})();
+
+/* ---------- label -> part highlighting ----------
+   Espresso connects most labels to their part with a thin leader line. We follow the line from the label to its far end
+   and take the smallest filled shape under that point. Labels without a line use the shape they sit on. All in the browser. */
+const NS = "http://www.w3.org/2000/svg";
+const SHAPES = "path,rect,circle,ellipse,polygon";
+function rootMatrix(svg, el) { return svg.getScreenCTM().inverse().multiply(el.getScreenCTM()); }
+function pt(svg, x, y, m) { const p = svg.createSVGPoint(); p.x = x; p.y = y; return m ? p.matrixTransform(m) : p; }
+function rootBox(svg, el) {
+  const b = el.getBBox(), m = rootMatrix(svg, el);
+  const c = [pt(svg, b.x, b.y, m), pt(svg, b.x + b.width, b.y, m), pt(svg, b.x, b.y + b.height, m), pt(svg, b.x + b.width, b.y + b.height, m)];
+  const xs = c.map(p => p.x), ys = c.map(p => p.y);
+  return {x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys)};
+}
+function distToBox(p, b) { const dx = Math.max(b.x - p.x, 0, p.x - b.x - b.w), dy = Math.max(b.y - p.y, 0, p.y - b.y - b.h); return Math.hypot(dx, dy); }
+function usable(el) { return !el.closest("defs,clipPath,mask,pattern,symbol,marker,.hl-layer"); }
+function endpoints(svg, el) {
+  const m = rootMatrix(svg, el), tag = el.tagName.toLowerCase();
+  if (tag === "line") return [pt(svg, +el.getAttribute("x1"), +el.getAttribute("y1"), m), pt(svg, +el.getAttribute("x2"), +el.getAttribute("y2"), m)];
+  try { const L = el.getTotalLength(); if (!L) return null; const a = el.getPointAtLength(0), b = el.getPointAtLength(L); return [pt(svg, a.x, a.y, m), pt(svg, b.x, b.y, m)]; }
+  catch { return null; }
+}
+function mapLabel(svg, t) {
+  if (t._part !== undefined) return t._part;
+  const vb = svg.viewBox.baseVal, W = vb.width || 800, H = vb.height || 600, AREA = W * H;
+  const lb = rootBox(svg, t), labelArea = Math.max(1, lb.w * lb.h);
+  // 1. the leader line: a thin unfilled stroke whose one end touches this label
+  let leader = null, anchor = null, best = Math.max(W, H) * 0.045;
+  svg.querySelectorAll("line,polyline,path").forEach(el => {
+    if (!usable(el)) return;
+    const cs = getComputedStyle(el);
+    if (cs.stroke === "none" || (el.tagName !== "line" && cs.fill !== "none" && cs.fillOpacity !== "0")) return;
+    const ends = endpoints(svg, el); if (!ends) return;
+    const d0 = distToBox(ends[0], lb), d1 = distToBox(ends[1], lb);
+    const d = Math.min(d0, d1); const far = d0 <= d1 ? ends[1] : ends[0];
+    if (d < best && distToBox(far, lb) > Math.max(lb.h, 6)) { best = d; leader = el; anchor = far; }
+  });
+  const viaLine = !!anchor;
+  if (!anchor) anchor = pt(svg, lb.x + lb.w / 2, lb.y + lb.h / 2);
+  // 2. the smallest filled shape under the anchor (skip the background, marker dots, and the label's own box)
+  let hit = null, hitArea = Infinity, boxHit = null, boxArea = Infinity;
+  svg.querySelectorAll(SHAPES).forEach(el => {
+    if (!usable(el) || el === leader) return;
+    const cs = getComputedStyle(el); if (cs.fill === "none" || cs.visibility === "hidden") return;
+    let b; try { b = rootBox(svg, el); } catch { return; }
+    const a = b.w * b.h;
+    if (a > AREA * 0.55 || a < AREA * 0.00025) return;
+    if (!viaLine && a < labelArea * 3) return;
+    if (distToBox(anchor, b) > 0) return;
+    let inside = false;
+    try { inside = el.isPointInFill(pt(svg, anchor.x, anchor.y, rootMatrix(svg, el).inverse())); } catch {}
+    if (inside && a < hitArea) { hit = el; hitArea = a; }
+    if (a < boxArea) { boxHit = el; boxArea = a; }
+  });
+  let target = hit || (viaLine ? boxHit : null);
+  // parts are often drawn as a small group of shapes: take the group when it is only a little bigger than the shape
+  if (target) {
+    const g = target.parentElement;
+    if (g && g !== svg && g.tagName.toLowerCase() === "g" && usable(g)) {
+      try { const gb = rootBox(svg, g); if (gb.w * gb.h < Math.max(hitArea === Infinity ? boxArea : hitArea, 1) * 2.5 && gb.w * gb.h < AREA * 0.3) target = g; } catch {}
+    }
+  }
+  return (t._part = {target, leader});
+}
+function cloneOnTop(svg, layer, el, cls) {
+  const c = el.cloneNode(true), m = rootMatrix(svg, el);
+  c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  c.setAttribute("transform", `matrix(${m.a},${m.b},${m.c},${m.d},${m.e},${m.f})`);
+  c.classList.add(cls); layer.appendChild(c);
+}
+function highlightPart(svg, t, label) {
+  clearHighlight(svg);
+  let part = {target: null, leader: null};
+  try { part = mapLabel(svg, t); } catch {}
+  const layer = document.createElementNS(NS, "g"); layer.setAttribute("class", "hl-layer");
+  if (part.target) cloneOnTop(svg, layer, part.target, "hl-target");
+  if (part.leader) cloneOnTop(svg, layer, part.leader, "hl-leader");
+  cloneOnTop(svg, layer, t, "hl-label");
+  svg.appendChild(layer); svg.classList.add("hl-on");
+  const tip = $("tip"), r = t.getBoundingClientRect(), v = vp.getBoundingClientRect();
+  tip.innerHTML = ""; tip.appendChild(document.createTextNode(label));
+  tip.appendChild(el("small", "", part.target ? "click to zoom in" : "click to zoom in · part not found in picture"));
+  tip.style.left = Math.min(v.width - 20, Math.max(20, r.left - v.left + r.width / 2)) + "px";
+  tip.style.top = Math.max(8, r.top - v.top - 8) + "px";
+  tip.classList.add("show");
+}
+function clearHighlight(svg) {
+  svg.querySelectorAll(".hl-layer").forEach(x => x.remove()); svg.classList.remove("hl-on");
+  $("tip").classList.remove("show");
+}
 
 /* ---------- stage: layers & zoom ---------- */
 const vp = $("vp");
@@ -1200,16 +1427,62 @@ function makeLayer(node) {
   if (svg) {
     if (!svg.getAttribute("viewBox")) { const w = parseFloat(svg.getAttribute("width")) || 800, h = parseFloat(svg.getAttribute("height")) || 600; svg.setAttribute("viewBox", `0 0 ${w} ${h}`); }
     svg.removeAttribute("width"); svg.removeAttribute("height");
+    svg._labels = [];
     svg.querySelectorAll("text").forEach(t => {
       const label = t.textContent.replace(/\s+/g, " ").trim();
       if (!label || label.length > 60 || /^[\d\s.,:%°′″'"+\-−–—/()$€£×x]+$/i.test(label)) return;  // skip numbers & axis ticks
-      t.classList.add("zt");
-      t.addEventListener("click", e => { e.stopPropagation(); clickPart(label, t.getBoundingClientRect()); });
-      t.addEventListener("mouseenter", () => hint(`Zoom into “${label}”`));
-      t.addEventListener("mouseleave", () => hint(null));
+      t.classList.add("zt"); svg._labels.push({t, label});
+      t.addEventListener("click", e => { e.stopPropagation(); clearHighlight(svg); clickPart(label, t.getBoundingClientRect()); });
+      t.addEventListener("mouseenter", () => { svg._labelHover = true; if (!LIVE.on) showPart(svg, t, label); });
+      t.addEventListener("mouseleave", () => { svg._labelHover = false; hidePart(svg); });
+    });
+    // the other direction: hovering a part lights up its label; clicking a part zooms into it.
+    // Hit-test by point, because leader lines and their dots often sit on top of the part.
+    let raf = 0;
+    svg.addEventListener("mousemove", e => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (svg._labelHover || LIVE.on) return;   // in live mode parts are grabbed, not highlighted
+        const h = partAtPoint(svg, e.clientX, e.clientY);
+        if (h) { if (svg._hov !== h.t) showPart(svg, h.t, h.label); }
+        else if (svg._hov) hidePart(svg);
+      });
+    });
+    svg.addEventListener("mouseleave", () => hidePart(svg));
+    svg.addEventListener("click", e => {
+      if (e.target.closest?.(".zt") || LIVE.on) return;
+      const h = partAtPoint(svg, e.clientX, e.clientY);
+      if (h) { hidePart(svg); clickPart(h.label, h.t.getBoundingClientRect()); }
     });
   }
   return L;
+}
+function showPart(svg, t, label) { svg._hov = t; hint(`Zoom into “${label}”`); highlightPart(svg, t, label); }
+function hidePart(svg) { svg._hov = null; hint(null); clearHighlight(svg); }
+// Index of label -> part, built once per picture (lazily, or when the browser is idle after the picture appears).
+function partIndex(svg) {
+  if (svg._index) return svg._index;
+  svg._index = [];
+  (svg._labels || []).forEach(({t, label}) => {
+    let target = null; try { target = mapLabel(svg, t).target; } catch {}
+    if (!target) return;
+    let area = 0; try { const b = rootBox(svg, target); area = b.w * b.h; } catch {}
+    target.classList.add("zp"); svg._index.push({t, label, target, area});
+  });
+  svg._index.sort((a, b) => a.area - b.area);  // smallest first: the most specific part wins
+  return svg._index;
+}
+function partAtPoint(svg, x, y) {
+  for (const n of document.elementsFromPoint(x, y)) {
+    if (!svg.contains(n) || n === svg) continue;
+    const h = partAt(svg, n); if (h) return h;
+  }
+  return null;
+}
+function partAt(svg, node) {
+  if (!node || node.closest?.(".hl-layer,.zt")) return null;
+  return partIndex(svg).find(x => x.target === node || x.target.contains(node)) || null;
 }
 // Push the current picture toward the clicked point while the next level is being made: feels like flying in.
 function holdZoom(rect) {
@@ -1247,9 +1520,54 @@ function reveal(node, dir) {
     old.style.opacity = "0"; old.style.filter = "blur(4px)";
     setTimeout(() => old.remove(), 1300);
   }
+  finishReveal(node, L);
+}
+function finishReveal(node, L) {
   setTimeout(() => { L.classList.add("pulse"); setTimeout(() => L.classList.remove("pulse"), 3000); }, 1200);
   S.cur = node.id; crumbs(); hint(null); kindTag(node); renderTree();
   $("replay").hidden = false; $("lifebtn").hidden = false;
+  const sv = L.querySelector("svg"); if (sv) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => partIndex(sv)), 1300);
+}
+function norm(x) { return String(x || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
+function sameLabel(a, b) { a = norm(a); b = norm(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))); }
+function findLabel(L, label) {
+  const ts = [...L.querySelectorAll("text.zt")];
+  return ts.find(t => norm(t.textContent) === norm(label)) || ts.find(t => sameLabel(t.textContent, label)) || null;
+}
+// Zoom OUT into a bigger picture: the new picture starts magnified on the part we came from, then pulls back to show the whole.
+function revealOut(node, childLabel) {
+  stopLive();
+  const old = currentLayer(); if (old) clearTimeout(old._drift);
+  const L = makeLayer(node); L.classList.add("current");
+  L.style.transition = "none"; L.style.opacity = "0"; vp.appendChild(L);
+  const t = childLabel ? findLabel(L, childLabel) : null, vr = vp.getBoundingClientRect();
+  let start = "scale(2.6)";
+  if (t) {
+    const r = t.getBoundingClientRect(), cx = r.left + r.width / 2 - vr.left, cy = r.top + r.height / 2 - vr.top;
+    L.style.transformOrigin = `${cx}px ${cy}px`;
+    start = `translate(${vr.width / 2 - cx}px,${vr.height / 2 - cy}px) scale(3.2)`;
+  }
+  L.style.transform = start; L.getBoundingClientRect();
+  L.style.transition = "transform 1.6s cubic-bezier(.16,.8,.24,1), opacity .9s ease";
+  L.style.transform = "none"; L.style.opacity = "1";
+  if (old) {
+    old.classList.remove("current");
+    old.style.transition = "transform 1.2s cubic-bezier(.3,0,.3,1), opacity .9s, filter .9s";
+    old.style.transformOrigin = "50% 50%"; old.style.transform = "scale(.22)"; old.style.opacity = "0"; old.style.filter = "blur(3px)";
+    setTimeout(() => old.remove(), 1300);
+  }
+  finishReveal(node, L);
+  if (t) setTimeout(() => {  // show where we came from
+    const svg = L.querySelector("svg"); if (!svg || svg._hov) return;
+    highlightPart(svg, t, t.textContent.trim()); setTimeout(() => { if (!svg._hov) clearHighlight(svg); }, 2600);
+  }, 1700);
+}
+function holdZoomOut() {
+  const L = currentLayer(); if (!L) return;
+  L.style.transformOrigin = "50% 50%";
+  L.style.transition = "transform 1.4s cubic-bezier(.6,0,.25,1), filter 1.4s, opacity 1.4s";
+  L.style.transform = "scale(.72)"; L.style.opacity = ".6"; L.style.filter = "blur(1px)";
+  L._drift = setTimeout(() => { L.style.transition = "transform 40s linear, opacity 40s, filter 40s"; L.style.transform = "scale(.4)"; L.style.opacity = ".25"; L.style.filter = "blur(3px)"; }, 1400);
 }
 function crumbs() {
   const c = $("crumbs"); c.innerHTML = "";
@@ -1259,7 +1577,7 @@ function crumbs() {
     b.onclick = () => { if (n.id !== S.cur) navigate(n.id); };
     c.appendChild(b);
   });
-  $("back").disabled = !S.nodes[S.cur]?.parent;
+  $("back").disabled = !S.cur;
 }
 // Jump to any level we already have: zooms out if it is above us, in otherwise.
 function navigate(id) {
@@ -1276,25 +1594,36 @@ async function go(action, rect) {
   stopLive();
   const parent = S.nodes[S.cur] || null;
   const ckey = action.type + ":" + action.value.toLowerCase();
-  if (parent?.children[ckey]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
+  if (parent?.children[ckey] && S.nodes[parent.children[ckey]]) { holdZoom(rect); setTimeout(() => navigate(parent.children[ckey]), 700); return; }
+  if (action.type === "part" && parent?._childId && S.nodes[parent._childId] && sameLabel(action.value, parent._childLabel)) {
+    holdZoom(rect); setTimeout(() => navigate(parent._childId), 700); return;
+  }
   S.busy = true; stopSpeak();
   if (parent) holdZoom(rect);
+  // the node appears in the journey map at once and is tracked: planning -> drawing -> done
+  const node = {id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: action.type, viaText: action.value,
+                title: action.value.split(" — ")[0].slice(0, 40), state: "planning"};
+  S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+  renderGraph();
   status(action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
   const typing = msgTyping();
   try {
     const lvl = await api("/api/level", {topic: S.topic, path: titles(parent), action});
-    const node = Object.assign({id: "n" + (++S.seq), parent: parent?.id || null, children: {}, via: action.type}, lvl);
-    S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
+    Object.assign(node, lvl, {state: "drawing"}); renderGraph();
     msgLevel(node, typing);
-    narrate(node.narration);            // the story starts while Espresso is still drawing
+    const voice = prepareVoice(node.narration);   // fetched in the background, played together with the picture
     status(`Espresso is drawing “${node.title}”…`);
     const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
-    node.svg = d.svg;
+    node.svg = d.svg; node.state = "done";
     $("start").classList.add("gone");
     reveal(node, "in");
+    status(null);
+    setTimeout(() => narrate(node.narration, voice), 450);
     verify(node);
   } catch (e) {
     typing.remove(); msgErr("Something went wrong: " + e.message); releaseZoom(); stopSpeak();
+    delete S.nodes[node.id]; S.order = S.order.filter(x => x !== node.id); if (parent) delete parent.children[ckey];
+    renderGraph();
   } finally { S.busy = false; status(null); }
 }
 function clickPart(label, rect) { msgUser("🔍 " + label); go({type: "part", value: label}, rect); }
@@ -1368,7 +1697,12 @@ function stopSpeak() {
   if (audio) { audio.pause(); audio = null; }
   try { speechSynthesis.cancel(); } catch {}
 }
-async function narrate(text) {
+function prepareVoice(text) {
+  if (!S.voice || !S.gradium || !text) return null;
+  return fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})})
+    .then(r => r.ok ? r.blob() : null).catch(() => null);
+}
+async function narrate(text, prepared) {
   stopSpeak(); if (!text) return;
   const my = speakId, parts = chunks(text), starts = [];
   let acc = 0; parts.forEach(p => { starts.push(acc); acc += p.length + 1; });
@@ -1386,10 +1720,10 @@ async function narrate(text) {
   if (!S.voice) return reading();
   if (S.gradium) {
     try {
-      const r = await fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      const blob = await (prepared || prepareVoice(text));
       if (my !== speakId) return;
-      if (r.ok) {
-        audio = new Audio(URL.createObjectURL(await r.blob())); const a = audio;
+      if (blob) {
+        audio = new Audio(URL.createObjectURL(blob)); const a = audio;
         a.onended = finish;
         await a.play();
         clock = () => (a.duration && isFinite(a.duration) ? a.currentTime / a.duration : 0);
@@ -1438,7 +1772,64 @@ function send() {
   if (LIVE.on) { msgUser(text); return whatIf(text); }   // while a simulation runs, everything you say changes the experiment
   msgUser(text); go({type: "question", value: text});
 }
-function zoomOut() { const p = S.nodes[S.cur]?.parent; if (p) navigate(p); else toast("Already at the top"); }
+// Inside the tree, zoom out goes back up. At the top it offers 2 fixed bigger pictures that contain the current subject.
+function zoomOut() {
+  const n = S.nodes[S.cur]; if (!n) return toast("Pick a topic first");
+  if (n.parent) return navigate(n.parent);
+  askWider(n);
+}
+async function askWider(node) {
+  if (S.busy) return toast("Still drawing…");
+  if (!node.wider?.length) {
+    const typing = msgTyping();
+    try { node.wider = (await api("/api/options", {topic: S.topic, path: titles(node), mode: "wider"})).options; }
+    catch (e) { typing.remove(); return msgErr("Could not get bigger pictures: " + e.message); }
+    typing.remove();
+  }
+  msgNote(`See the bigger picture around ${node.title}:`);
+  const box = push(el("div", "opts wider"));
+  node.wider.forEach(o => {
+    const value = o.title + (o.teaser ? " — " + o.teaser : "");
+    const b = el("button", "opt", `<span class="ic">${icon(o.kind)}</span><div><b></b><span></span></div>`);
+    b.querySelector("b").textContent = "↖ " + o.title; b.querySelector("span:last-child").textContent = o.teaser || "";
+    b.onclick = () => {
+      if (S.cur !== node.id || node.parent) return node.parent ? navigate(node.parent) : toast("These belong to " + node.title);
+      msgUser("↖ " + o.title); goWider(node, value);
+    };
+    box.appendChild(b);
+  });
+  msgs.scrollTop = msgs.scrollHeight;
+}
+async function goWider(root, value) {
+  if (S.busy) return toast("Still drawing the last picture…");
+  S.busy = true; stopSpeak(); holdZoomOut();
+  // the bigger picture becomes the new root of the journey; the old root hangs under it
+  const node = {id: "n" + (++S.seq), parent: null, children: {}, via: "out", viaText: value,
+                title: value.split(" — ")[0].slice(0, 40), state: "planning"};
+  S.nodes[node.id] = node; S.order.push(node.id); root.parent = node.id; root.edgeVia = "out";
+  renderGraph();
+  status("Zooming out to the bigger picture…");
+  const typing = msgTyping();
+  try {
+    const lvl = await api("/api/level", {topic: S.topic, path: [], current: root.title, action: {type: "wider", value}});
+    Object.assign(node, lvl, {state: "drawing"});
+    node._childLabel = lvl.contains_label || root.title; node._childId = root.id;
+    node.children["part:" + node._childLabel.toLowerCase()] = root.id;
+    renderGraph(); msgLevel(node, typing);
+    const voice = prepareVoice(node.narration);
+    status(`Espresso is drawing “${node.title}”…`);
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
+    node.svg = d.svg; node.state = "done";
+    revealOut(node, node._childLabel);
+    status(null);
+    setTimeout(() => narrate(node.narration, voice), 600);
+    verify(node);
+  } catch (e) {
+    typing.remove(); msgErr("Something went wrong: " + e.message); releaseZoom(); stopSpeak();
+    delete S.nodes[node.id]; S.order = S.order.filter(x => x !== node.id); root.parent = null; delete root.edgeVia;
+    renderGraph();
+  } finally { S.busy = false; status(null); }
+}
 function startTopic(topic) {
   topic = topic.trim(); if (!topic) return;
   S.topic = topic; S.nodes = {}; S.order = []; S.cur = null;
@@ -1557,7 +1948,7 @@ LIVE_JS = r"""
    Espresso drew the SVG once; everything below moves its own vector parts in the browser:
    part index → SimSpec from Gemini (/api/simulate) → RK4 engine → bindings, drag, sliders, live plots.
    ==================================================================================================== */
-const SHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
+const LSHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
 const SVGNS = "http://www.w3.org/2000/svg";
 const PALETTE = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5"];
 const TF = ["translateX", "translateY", "rotate", "scale", "scaleX", "scaleY"];
@@ -1633,7 +2024,7 @@ function indexParts(svg) {
     svg.querySelectorAll("[data-part]").forEach(g => {
       if (g.closest("[data-labels]")) return;
       const P = get(g.getAttribute("data-part"), firstComment(g));
-      const shapes = [...g.querySelectorAll(SHAPES)].filter(s => !s.closest("[data-label]") && !isBg(s));
+      const shapes = [...g.querySelectorAll(LSHAPES)].filter(s => !s.closest("[data-label]") && !isBg(s));
       if (shapes.length) { P.els.push(g); P.shapes.push(...shapes); } else P.followers.push({el: g});   // a label-only group follows its part
     });
     svg.querySelectorAll("[data-labels] [data-label]").forEach(g => { const P = parts.get(g.getAttribute("data-label")); if (P) P.followers.push({el: g}); });
@@ -1641,11 +2032,12 @@ function indexParts(svg) {
     const w = document.createTreeWalker(svg, NodeFilter.SHOW_COMMENT); let c, found = 0;
     while ((c = w.nextNode())) {
       const name = c.nodeValue.trim(); let s = c.nextSibling; while (s && s.nodeType !== 1) s = s.nextSibling;
-      if (!name || !s || !s.matches(SHAPES) || isBg(s)) continue;
+      if (!name || !s || !s.matches(LSHAPES) || isBg(s)) continue;
       const P = get(slug(name) || "part", name), holder = s.closest("g[data-component-id]") || s;
       if (!P.els.includes(holder)) P.els.push(holder); P.shapes.push(s); found++;
     }
-    if (!found) [...svg.querySelectorAll(SHAPES)].filter(s => !isBg(s)).slice(0, 60).forEach((s, i) => { const P = get("e" + (i + 1)); P.els.push(s); P.shapes.push(s); });
+    if (!found) [...svg.querySelectorAll(LSHAPES)].filter(s => !isBg(s)).slice(0, 60).forEach((s, i) => { const P = get("e" + (i + 1)); P.els.push(s); P.shapes.push(s); });
+    else splitObjects(parts, svg);
   }
   const r1 = v => Math.round(v * 10) / 10, at = (s, k) => r1(parseFloat(s.getAttribute(k)) || 0);
   const list = [];
@@ -1675,8 +2067,54 @@ function indexParts(svg) {
     }
     list.push(P);
   }
+  if (!svg.querySelector("[data-part]")) attachLabels(svg, list);
   return {list, byKey: new Map(list.map(P => [P.key, P])),
-          summary: list.slice(0, 40).map(P => ({key: P.key, name: P.name, label: P.label, bbox: P.bbox.map(r1), shapes: P.geo}))};
+          summary: list.slice(0, 48).map(P => ({key: P.key, name: P.name, label: P.label, note: P.note || "", bbox: P.bbox.map(r1), shapes: P.geo}))};
+}
+// Two crates in one picture are both named "box frame". Shapes of one name that sit far apart are separate objects:
+// box-frame, box-frame-2 … (left to right), so the model can move one and leave the other alone.
+function splitObjects(parts, svg) {
+  const vb = svg.viewBox.baseVal, thr = 0.05 * Math.max(vb.width || 800, vb.height || 600);
+  for (const P of [...parts.values()]) {
+    if (P.els.length < 2) continue;
+    const boxes = P.els.map(e => { try { return e.getBBox(); } catch { return null; } }), grp = P.els.map((_, i) => i);
+    const find = i => grp[i] === i ? i : (grp[i] = find(grp[i]));
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]; if (!a || !b) continue;
+      const dx = Math.max(a.x - b.x - b.width, b.x - a.x - a.width, 0), dy = Math.max(a.y - b.y - b.height, b.y - a.y - a.height, 0);
+      if (Math.hypot(dx, dy) < thr) grp[find(i)] = find(j);
+    }
+    const roots = [...new Set(P.els.map((_, i) => find(i)))];
+    if (roots.length < 2 || roots.length > 6) continue;
+    parts.delete(P.key);
+    roots.map(r => ({els: P.els.filter((_, i) => find(i) === r), x: Math.min(...boxes.filter((b, i) => b && find(i) === r).map(b => b.x))}))
+      .sort((a, b) => a.x - b.x).forEach((c, k) => {
+        const key = k ? P.key + "-" + (k + 1) : P.key;
+        parts.set(key, {key, name: P.name, label: "", els: c.els, followers: [], shapes: P.shapes.filter(s => c.els.some(e => e === s || e.contains(s))),
+                        note: "separate object " + (k + 1) + " of " + roots.length + " named '" + P.name + "' (numbered left to right)"});
+      });
+  }
+}
+// In illustrations the labels are loose <text> + leader line + dot. Tie each one to the part it points at (same mapping as
+// the hover highlight), so the label travels with its part instead of pointing at empty space.
+function attachLabels(svg, list) {
+  const dots = [...svg.querySelectorAll("circle")].filter(c => (parseFloat(c.getAttribute("r")) || 9) < 3);
+  (svg._labels || []).forEach(({t, label}) => {
+    let m = null, anchor = null; try { m = mapLabel(svg, t); } catch {}
+    try {
+      const tb = rootBox(svg, t), ends = m && m.leader && endpoints(svg, m.leader);
+      if (ends) { const far = distToBox(ends[0], tb) <= distToBox(ends[1], tb) ? ends[1] : ends[0]; anchor = [far.x, far.y]; }
+      else anchor = [tb.x + tb.w / 2, tb.y + tb.h / 2];
+    } catch { return; }
+    const hit = m && m.target, gap = P => distToBox({x: anchor[0], y: anchor[1]}, {x: P.bbox[0], y: P.bbox[1], w: P.bbox[2], h: P.bbox[3]});
+    let P = hit ? list.find(P => P.els.some(e => e === hit || e.contains(hit) || hit.contains(e))) : null;
+    if (!P) P = list.filter(P => sameLabel(P.name, label)).sort((a, b) => gap(a) - gap(b))[0];   // no shape under the leader: go by name, nearest object
+    if (!P) return;
+    P.followers.push({el: t, anchor}); if (m && m.leader) P.followers.push({el: m.leader, anchor});
+    const dot = dots.find(c => Math.hypot((parseFloat(c.getAttribute("cx")) || 0) - anchor[0], (parseFloat(c.getAttribute("cy")) || 0) - anchor[1]) < 2.5);
+    if (dot) P.followers.push({el: dot, anchor});
+    if (!P.label) P.label = label;
+  });
 }
 
 /* ---------- 2. compile a SimSpec against the indexed parts ---------- */
@@ -1796,7 +2234,10 @@ async function bringToLife(fresh) {
     finally { LIVE.loading = false; status(null); }
   }
   if (S.cur !== node.id || currentLayer()?.querySelector("svg") !== svg) return;   // the learner moved on meanwhile
-  Object.assign(LIVE, {on: true, node, svg, idx, playing: true, drag: null});
+  const vb0 = (svg.getAttribute("viewBox") || "0 0 640 480").split(/[\s,]+/).map(Number);
+  Object.assign(LIVE, {on: true, node, svg, idx, playing: true, drag: null, vb0, vb: vb0.slice()});
+  hidePart(svg);
+  document.body.classList.add("journey-closed");   // the experiment needs the whole stage; the node map comes back on exit
   vp.classList.add("live"); $("live").hidden = false; $("lifebtn").classList.add("on"); $("lifebtn").lastChild.textContent = "Exit live";
   try { loadSpec(node.sim); } catch (e) { stopLive(); node.sim = null; return msgErr("The model could not be loaded: " + e.message); }
   svg.addEventListener("pointerdown", dragStart); svg.addEventListener("pointermove", dragMove);
@@ -1812,7 +2253,7 @@ function loadSpec(spec, opts = {}) {
   LIVE.c = C; LIVE.env = env; resetState(C, env, keep);
   if (opts.keep && old) env.t = old.t;
   LIVE.ov = svgEl("g", {class: "lv-ov"}, LIVE.svg);
-  const vb = (LIVE.svg.getAttribute("viewBox") || "0 0 640 480").split(/[\s,]+/).map(Number); LIVE.u = Math.max(vb[2], vb[3]) / 640;
+  LIVE.u = Math.max(LIVE.vb0[2], LIVE.vb0[3]) / 640;
   C.trails.forEach(t => t.el = svgEl("polyline", {fill: "none", stroke: t.color, "stroke-width": 1.6 * LIVE.u, "stroke-opacity": .55, "stroke-linejoin": "round"}, LIVE.ov));
   C.flows.forEach(fl => fl.dots = Array.from({length: fl.count}, () => svgEl("circle", {r: 3 * LIVE.u, fill: fl.color}, LIVE.ov)));
   C.vectors.forEach(v => { v.g = svgEl("g", {}, LIVE.ov); v.line = svgEl("line", {stroke: v.color, "stroke-width": 2.6 * LIVE.u, "stroke-linecap": "round"}, v.g); v.head = svgEl("polygon", {fill: v.color}, v.g);
@@ -1825,16 +2266,17 @@ function clearVisuals() {
   LIVE.ov?.remove(); LIVE.ov = null;
   LIVE.idx.list.forEach(P => {
     P.els.forEach(e => { e.removeAttribute("transform"); e.classList.remove("lv-grab"); e.style.opacity = ""; });
-    P.followers.forEach(f => f.el.removeAttribute("transform"));
+    P.followers.forEach(f => { if (f.t0) f.el.setAttribute("transform", f.t0); else f.el.removeAttribute("transform"); });
     P.shapes.forEach(s => { s.style.fill = s.style.stroke = s.style.strokeWidth = s.style.strokeDasharray = s.style.strokeDashoffset = ""; });
   });
 }
 function stopLive() {
   if (!LIVE.on) return;
   cancelAnimationFrame(LIVE.raf); clearVisuals();
-  const svg = LIVE.svg; svg.removeEventListener("pointerdown", dragStart); svg.removeEventListener("pointermove", dragMove);
+  const svg = LIVE.svg; svg.setAttribute("viewBox", LIVE.vb0.join(" ")); svg.removeEventListener("pointerdown", dragStart); svg.removeEventListener("pointermove", dragMove);
   svg.removeEventListener("pointerup", dragEnd); svg.removeEventListener("pointercancel", dragEnd); svg.classList.remove("lv-dragging");
   Object.assign(LIVE, {on: false, node: null, svg: null, idx: null, c: null, env: null, drag: null});
+  document.body.classList.toggle("journey-closed", !G.open); if (G.open) setTimeout(renderGraph, 320);
   vp.classList.remove("live"); $("live").hidden = true; $("lifebtn").classList.remove("on"); $("lifebtn").lastChild.textContent = "Bring it to life";
 }
 
@@ -1866,7 +2308,7 @@ function liveRender(dt) {
       if (M.every(Number.isFinite)) {
         P.M = M; const m = "matrix(" + M.map(v => +v.toFixed(4)).join(" ") + ")";
         P.els.forEach(e => e.setAttribute("transform", m));
-        P.followers.forEach(f => { const q = mapPt(M, f.anchor); f.el.setAttribute("transform", "translate(" + (q[0] - f.anchor[0]).toFixed(2) + " " + (q[1] - f.anchor[1]).toFixed(2) + ")"); });
+        P.followers.forEach(f => { const q = mapPt(M, f.anchor); if (f.t0 === undefined) f.t0 = f.el.getAttribute("transform") || ""; f.el.setAttribute("transform", "translate(" + (q[0] - f.anchor[0]).toFixed(2) + " " + (q[1] - f.anchor[1]).toFixed(2) + ") " + f.t0); });
       }
     }
     for (const b of P.styles) {
@@ -1899,6 +2341,26 @@ function liveRender(dt) {
     $("lvTime").textContent = "t = " + fmt(Math.round(env.t * 100) / 100) + " s";
   }
   C.plots.forEach(drawPlot);
+  liveCamera();
+}
+// Follow the action: the viewBox grows (up to 2.5x) to keep every moving part in the picture, and eases back afterwards.
+function liveCamera() {
+  const v = LIVE.vb0, cur = LIVE.vb, m = 0.04 * Math.max(v[2], v[3]);
+  let x0 = v[0], y0 = v[1], x1 = v[0] + v[2], y1 = v[1] + v[3];
+  for (const P of LIVE.c.parts) {
+    if (!P.moves || !P.M) continue;
+    const [bx, by, bw, bh] = P.bbox;
+    for (const q of [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]]) {
+      const r = mapPt(P.M, q);
+      if (r[0] < v[0]) x0 = Math.min(x0, r[0] - m); if (r[1] < v[1]) y0 = Math.min(y0, r[1] - m);
+      if (r[0] > v[0] + v[2]) x1 = Math.max(x1, r[0] + m); if (r[1] > v[1] + v[3]) y1 = Math.max(y1, r[1] + m);
+    }
+  }
+  x0 = Math.max(Math.min(x0, v[0]), v[0] - 0.75 * v[2]); x1 = Math.min(Math.max(x1, v[0] + v[2]), v[0] + 1.75 * v[2]);
+  y0 = Math.max(Math.min(y0, v[1]), v[1] - 0.75 * v[3]); y1 = Math.min(Math.max(y1, v[1] + v[3]), v[1] + 1.75 * v[3]);
+  const tgt = [x0, y0, x1 - x0, y1 - y0]; let moved = false;
+  for (let i = 0; i < 4; i++) { const d = tgt[i] - cur[i]; if (Math.abs(d) > 0.05) { cur[i] += d * 0.14; moved = true; } }
+  if (moved) LIVE.svg.setAttribute("viewBox", cur.map(n => n.toFixed(2)).join(" "));
 }
 function drawPlot(pl) {
   const cv = pl.cv; if (!cv) return;

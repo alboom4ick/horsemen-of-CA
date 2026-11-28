@@ -2068,6 +2068,7 @@ function indexParts(svg) {
     list.push(P);
   }
   if (!svg.querySelector("[data-part]")) attachLabels(svg, list);
+  list.forEach(P => P.followers.forEach(f => f.t0 = f.el.getAttribute("transform") || ""));   // indexed before anything moves
   return {list, byKey: new Map(list.map(P => [P.key, P])),
           summary: list.slice(0, 48).map(P => ({key: P.key, name: P.name, label: P.label, note: P.note || "", bbox: P.bbox.map(r1), shapes: P.geo}))};
 }
@@ -2098,7 +2099,7 @@ function splitObjects(parts, svg) {
 // In illustrations the labels are loose <text> + leader line + dot. Tie each one to the part it points at (same mapping as
 // the hover highlight), so the label travels with its part instead of pointing at empty space.
 function attachLabels(svg, list) {
-  const dots = [...svg.querySelectorAll("circle")].filter(c => (parseFloat(c.getAttribute("r")) || 9) < 3);
+  const dots = [...svg.querySelectorAll("circle")].filter(c => (parseFloat(c.getAttribute("r")) || 9) < 3), taken = new Set();
   (svg._labels || []).forEach(({t, label}) => {
     let m = null, anchor = null; try { m = mapLabel(svg, t); } catch {}
     try {
@@ -2110,9 +2111,8 @@ function attachLabels(svg, list) {
     let P = hit ? list.find(P => P.els.some(e => e === hit || e.contains(hit) || hit.contains(e))) : null;
     if (!P) P = list.filter(P => sameLabel(P.name, label)).sort((a, b) => gap(a) - gap(b))[0];   // no shape under the leader: go by name, nearest object
     if (!P) return;
-    P.followers.push({el: t, anchor}); if (m && m.leader) P.followers.push({el: m.leader, anchor});
     const dot = dots.find(c => Math.hypot((parseFloat(c.getAttribute("cx")) || 0) - anchor[0], (parseFloat(c.getAttribute("cy")) || 0) - anchor[1]) < 2.5);
-    if (dot) P.followers.push({el: dot, anchor});
+    for (const e of [t, m && m.leader, dot]) if (e && !taken.has(e)) { taken.add(e); P.followers.push({el: e, anchor}); }   // one owner per element
     if (!P.label) P.label = label;
   });
 }
@@ -2308,7 +2308,7 @@ function liveRender(dt) {
       if (M.every(Number.isFinite)) {
         P.M = M; const m = "matrix(" + M.map(v => +v.toFixed(4)).join(" ") + ")";
         P.els.forEach(e => e.setAttribute("transform", m));
-        P.followers.forEach(f => { const q = mapPt(M, f.anchor); if (f.t0 === undefined) f.t0 = f.el.getAttribute("transform") || ""; f.el.setAttribute("transform", "translate(" + (q[0] - f.anchor[0]).toFixed(2) + " " + (q[1] - f.anchor[1]).toFixed(2) + ") " + f.t0); });
+        P.followers.forEach(f => { const q = mapPt(M, f.anchor); f.el.setAttribute("transform", "translate(" + (q[0] - f.anchor[0]).toFixed(2) + " " + (q[1] - f.anchor[1]).toFixed(2) + ") " + f.t0); });
       }
     }
     for (const b of P.styles) {

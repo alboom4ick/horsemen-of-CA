@@ -48,6 +48,7 @@ Espresso vector model (it returns labelled vector art: drawings, textbook diagra
 
 Return ONLY a JSON object:
 {"title": "2-5 words naming what this level shows",
+ "subject": "the plain textbook name of the thing in the picture, 1-5 words: 'the human heart', 'a first-class lever', 'a black hole'",
  "narration": "the spoken text",
  "picture_kind": "drawing" | "diagram" | "chart" | "map",
  "picture_prompt": "the exact request for Espresso",
@@ -73,9 +74,12 @@ Content rules:
 Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing, so put everything into the prompt):
 - Begin with the kind of picture: "a labelled diagram of ...", "cross-section of ..., labelled", "a <thing>, side view",
   "timeline of ...: <event> <year>, ...", "bar chart of ...: <name> <value>, ...", "flowchart of ...", "map of ... with ... marked".
-- Say exactly what to show: subject, view (side view, cross-section, close-up, cutaway), and name every part to label;
-  these labels must be the zoom_targets.
-- Charts and timelines must contain every data value explicitly. Maps name the place and what to mark or highlight.
+- Drawings and diagrams: SHORT and plain, at most 20 words: the thing by its ordinary textbook name and the view (side view,
+  cross-section, close-up, cutaway). Espresso has exact textbook diagrams for standard subjects and labels them correctly by
+  itself. Long requests, unusual adjectives ("active rotating ...", "anatomy of ...") and long lists of labels to force make
+  it invent a wrong object with nonsense parts. Name at most 3 parts, only when the picture is about exactly those.
+  zoom_targets are the parts you expect it to label.
+- Charts and timelines must contain every data value explicitly (these may be long). Maps name the place and what to mark.
 - English, at most 500 characters, no style or colour instructions unless they matter scientifically.
 - Choose: "drawing" for a first look at a real object or creature, "diagram" for structure/anatomy/mechanisms,
   "chart" for numbers, timelines and processes, "map" for places, routes and geography."""
@@ -94,7 +98,12 @@ container first (eye -> the human head), then a system or context it belongs to 
 SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
 picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
 impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
-Return ONLY JSON: {"ok": true|false, "issues": ["max 3 issues, each max 20 words; empty list if ok"]}"""
+Return ONLY JSON: {"ok": true|false, "severity": "none" | "minor" | "major", "issues": ["max 3 issues, each max 20 words; empty list if ok"]}
+"score": 0-10 how well a teacher could use this picture for this subject, "better_prompt": "only when severity is major: a short,
+plain request (max 15 words) for a simple picture of the same subject that a vector drawing model can get right; else empty"
+severity is "major" ONLY when the picture is useless for teaching this: it shows a different or unrecognisable object, or most
+labels are nonsense or gibberish. A recognisable picture of the subject that is simplified, lacks parts, or lacks things the
+narration mentions is at most "minor" (missing parts are never "major")."""
 
 ACTIONS = {
     "start": 'Create the first level: an inviting overview picture of "{value}" with its main parts labelled.',
@@ -133,6 +142,7 @@ Return ONLY a JSON object (a SimSpec):
  "time_scale": 1,
  "bindings": [{"part": "string", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"},
               {"part": "bob", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"}],
+ "attach": [],
  "vectors": [{"label": "Gravity", "at": "bob", "dx": "0", "dy": "g*6", "color": "#B5432F"}],
  "trails": [{"part": "bob", "color": "#D97757"}],
  "flows": [],
@@ -183,6 +193,20 @@ BINDINGS (how the picture moves)
 - Existing arrow parts (force arrows in a free-body diagram): scale them about their tail with the force magnitude.
 - The learner can grab any part whose transform depends on a state variable or a parameter, so bind the main objects to state.
 
+ATTACH (parts that ride on other parts)
+- "attach": [{"part": "load", "to": "beam", "mode": "pin"}, {"part": "load-distance", "to": "beam", "mode": "rigid"}].
+  An attached part inherits the motion of the part it sits on. Bind the motion ONCE, on the carrying part (the beam, the cart,
+  the wheel), and attach everything it carries: it then stays connected exactly, at every angle. NEVER repeat the carrier's
+  rotate or translate on the things it carries.
+- mode "rigid" (default): turns together with the carrier (a dimension line drawn along a beam, spokes of a wheel, a load
+  bolted on). mode "pin": only follows its contact point and stays upright (a weight or bucket hanging from a beam end, a
+  vertical force arrow acting on the beam, a passenger).
+- An attached part may still have bindings of its own; they are applied first, in the carrier's drawn frame: translateX on a
+  weight attached to a horizontal beam slides it along the beam, and the beam's rotation then carries it.
+- A part that rotates about a point inside itself (a see-saw beam on its pivot, a wheel, a gear) uses
+  "increase_moves": "clockwise" or "counterclockwise" (as seen on screen) instead of up/down/left/right.
+- Textbook diagrams are often not to scale: read pixel distances from the PARTS geometry, never from the numbers in labels.
+
 EXTRAS (optional, use what teaches)
 - vectors: up to 4 live arrows drawn on top: "at" is a PARTS key (preferred: the arrow then travels with that part) or a fixed
   [x, y]; "dx", "dy" in SVG units (dy positive = down), scaled so a typical arrow is 30-120 units long. Short labels ("Push"). Do not add vectors that duplicate arrow parts already in the picture.
@@ -226,6 +250,7 @@ brief that the next step turns into a running simulation the learner can grab, d
 
 Return ONLY JSON:
 {"title": "2-5 words",
+ "subject": "the plain textbook name of the setup, 1-5 words: 'a simple pendulum', 'a first-class lever', 'a block on an inclined plane'",
  "narration": "40-70 words, spoken: what this experiment shows, the key law in plain words, and what to try (drag this, change that). Short sentences, plain text, speak to the learner as you.",
  "picture_prompt": "the exact request for Espresso",
  "zoom_targets": ["the 3-6 labelled parts of the picture"],
@@ -347,6 +372,7 @@ def api_level(req):
     lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
     lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
     lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
+    lvl["subject"] = str(lvl.get("subject") or "").strip()[:80]
     return lvl
 
 
@@ -361,26 +387,84 @@ def api_options(req):
     return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:n]}
 
 
+def engine_of(svg):
+    """Espresso answers either from its library of exact textbook diagrams (named <g data-part> groups, 1-3 s) or with a
+    freshly generated illustration (~20 s, sometimes wrong). The first kind can be trusted, the second is fact-checked."""
+    return "library" if "data-part=" in svg else "generated"
+
+
 def api_draw(req):
+    """Draws the planned picture and, in parallel, a plain "labelled diagram of <subject>". Long, specific prompts make
+    Espresso invent things; the plain request usually hits its textbook library. A library diagram always wins."""
     prompt = str(req.get("prompt", "")).strip()[:2000]
-    t0 = time.time()
-    try:
-        svg, cached = espresso(prompt)
-        used = prompt
-    except ApiError as e:
-        if e.status != 422 or not req.get("title"):
-            raise
-        used = f"a labelled diagram of {req['title']}"  # Espresso could not draw the words: try a plain diagram
-        svg, cached = espresso(used)
-    return {"svg": svg, "cached": cached, "seconds": round(time.time() - t0, 1), "prompt_used": used}
+    subject = re.sub(r"\s+", " ", str(req.get("subject") or "")).strip(" .")[:80]
+    alt = f"a labelled diagram of {subject}" if subject and req.get("kind") in (None, "diagram", "drawing") else ""
+    if alt.lower() == prompt.lower():
+        alt = ""
+    t0, box = time.time(), {}
+
+    def draw(key, text):
+        try:
+            box[key] = espresso(text)
+        except ApiError as e:
+            box[key] = e
+        except Exception as e:  # never leave the waiting loop without an answer
+            box[key] = ApiError(502, repr(e))
+
+    def good(key):
+        return isinstance(box.get(key), tuple)
+
+    def answer(key, text, fallback=""):
+        svg, cached = box[key]
+        return {"svg": svg, "cached": cached, "seconds": round(time.time() - t0, 1), "prompt_used": text,
+                "engine": engine_of(svg), "alt_prompt": fallback}
+
+    threading.Thread(target=draw, args=("main", prompt), daemon=True).start()
+    if alt:
+        time.sleep(0.55)   # Espresso allows 2 requests per second
+        threading.Thread(target=draw, args=("alt", alt), daemon=True).start()
+    while "main" not in box:
+        # the library answers within seconds: once the plain diagram is there and the planned picture is still being
+        # generated, show the diagram now (the other request finishes in the background and lands in the cache)
+        if good("alt") and engine_of(box["alt"][0]) == "library" and time.time() - t0 > 6:
+            return answer("alt", alt)
+        time.sleep(0.1)
+    if good("main") and engine_of(box["main"][0]) == "library":
+        return answer("main", prompt)
+    if alt:
+        while "alt" not in box and time.time() - t0 < 12:
+            time.sleep(0.1)
+        if good("alt") and engine_of(box["alt"][0]) == "library":
+            return answer("alt", alt)
+    if good("main"):
+        return answer("main", prompt, alt)   # generated: the browser fact-checks it and may fall back to alt_prompt
+    err = box["main"]
+    if alt:
+        while "alt" not in box:
+            time.sleep(0.1)
+        if good("alt"):
+            return answer("alt", alt)
+    if err.status != 422 or not req.get("title"):
+        raise err
+    used = f"a labelled diagram of {req['title']}"  # Espresso could not draw the words: try a plain diagram
+    svg, cached = espresso(used)
+    return {"svg": svg, "cached": cached, "seconds": round(time.time() - t0, 1), "prompt_used": used,
+            "engine": engine_of(svg), "alt_prompt": ""}
 
 
 def api_verify(req):
     png = str(req.get("png", "")).split(",")[-1]
     user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\n"
             f"MEANT TO SHOW: {req.get('prompt', '')}\nNARRATION: {req.get('narration', '')}")
+    if req.get("replacement"):
+        user += ("\nNOTE: this is a simpler replacement picture for the same level. Judge only whether it correctly shows "
+                 "the subject; it does not have to contain everything the narration mentions.")
     res = gemini(SYSTEM_VERIFY, [{"text": user}, {"inlineData": {"mimeType": "image/png", "data": png}}])
-    return {"ok": bool(res.get("ok", True)), "issues": [str(i) for i in (res.get("issues") or [])][:3]}
+    ok = bool(res.get("ok", True))
+    sev = res.get("severity") if res.get("severity") in ("none", "minor", "major") else ("none" if ok else "minor")
+    score = num(res.get("score"), 10.0 if ok else (2.0 if sev == "major" else 6.0))
+    return {"ok": ok, "severity": "none" if ok else sev, "issues": [str(i) for i in (res.get("issues") or [])][:3],
+            "score": min(max(score, 0.0), 10.0), "better_prompt": str(res.get("better_prompt") or "").strip()[:160]}
 
 
 def api_tts(req):
@@ -405,7 +489,7 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
 STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
 ORIGINS = ("center", "top", "bottom", "left", "right")
-SIM_VERSION = 7   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+SIM_VERSION = 8   # bump to invalidate cached SimSpecs when the schema or the prompt changes
 
 
 def check_expr(src, names):
@@ -622,6 +706,8 @@ def validate_spec(spec, part_keys, strict=True):
             nb["origin"] = origin(b.get("origin"))
         if attr in TRANSFORMS[:3] and b.get("increase_moves") in ("left", "right", "up", "down"):
             nb["increase_moves"] = b["increase_moves"]
+        if attr == "rotate" and b.get("increase_moves") in ("clockwise", "counterclockwise"):
+            nb["increase_moves"] = b["increase_moves"]
         if attr in ("fill", "stroke"):
             r = b.get("range") if isinstance(b.get("range"), list) and len(b.get("range")) == 2 else [0, 1]
             lo, hi = num(r[0], 0.0), num(r[1], 1.0)
@@ -629,6 +715,15 @@ def validate_spec(spec, part_keys, strict=True):
             cs = [c for c in (b.get("colors") or []) if isinstance(c, str) and COLOR.match(c)][:4]
             nb["colors"] = cs if len(cs) >= 2 else ["#9CC7F0", "#E5533C"]
         out["bindings"].append(nb)
+    out["attach"] = []
+    for at in items("attach", 40):
+        child, parent = str(at.get("part") or ""), str(at.get("to") or "")
+        if child not in keys or parent not in keys or child == parent:
+            drop(f"attach needs two different PARTS keys, got '{child}' -> '{parent}'")
+            continue
+        if any(x["part"] == child for x in out["attach"]):
+            continue   # one parent per part
+        out["attach"].append({"part": child, "to": parent, "mode": "pin" if at.get("mode") == "pin" else "rigid"})
     if not out["bindings"]:
         raise ValueError("no valid binding: at least one part of the picture must move (use the exact PARTS keys: "
                          + ", ".join(sorted(keys)) + ")")
@@ -757,7 +852,7 @@ def merge_patch(spec, patch):
             out[k] = [by[i] for i in order]
     if isinstance(patch.get("equations"), dict):
         out["equations"] = {**out.get("equations", {}), **patch["equations"]}
-    for k in ("bindings", "vectors", "trails", "flows", "plots", "events", "challenge", "what_if", "explain", "time_scale"):
+    for k in ("bindings", "attach", "vectors", "trails", "flows", "plots", "events", "challenge", "what_if", "explain", "time_scale"):
         if k in patch:
             out[k] = patch[k]
     return out
@@ -817,6 +912,7 @@ def api_experiment(req):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
     return {"title": str(lvl["title"])[:80], "narration": str(lvl["narration"])[:900], "picture_kind": "diagram",
             "picture_prompt": str(lvl["picture_prompt"])[:600], "sim_brief": str(lvl["sim_brief"])[:2000],
+            "subject": str(lvl.get("subject") or "").strip()[:80],
             "zoom_targets": [str(t) for t in (lvl.get("zoom_targets") or [])][:8], "directions": []}
 
 
@@ -1613,8 +1709,8 @@ async function go(action, rect) {
     msgLevel(node, typing);
     const voice = prepareVoice(node.narration);   // fetched in the background, played together with the picture
     status(`Espresso is drawing “${node.title}”…`);
-    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
-    node.svg = d.svg; node.state = "done";
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title, subject: node.subject, kind: node.picture_kind});
+    node.svg = d.svg; node.drawn = d.prompt_used; node.engine = d.engine; node.alt_prompt = d.alt_prompt; node.state = "done";
     $("start").classList.add("gone");
     reveal(node, "in");
     status(null);
@@ -1652,13 +1748,50 @@ async function askOptions() {
 }
 
 /* Gemini looks at the finished picture and checks it for factual errors (Espresso can be quietly wrong). */
-async function verify(node) {
+async function checkPicture(node, shown, replacement) {
   node.verify = "pending"; setVerify(node);
   try {
     const png = await toPng(node.svg);
-    node.verify = await api("/api/verify", {png, topic: S.topic, title: node.title, prompt: node.picture_prompt, narration: node.narration});
+    node.verify = await api("/api/verify", {png, topic: S.topic, title: node.title, prompt: shown || node.picture_prompt, narration: node.narration, replacement: !!replacement});
   } catch (e) { node.verify = null; }
   setVerify(node);
+}
+// Gemini fact-checks every picture. When Espresso invented something useless, we try simpler requests for the same subject
+// (the plain "labelled diagram of <subject>", then the checker's own suggestion) and keep the picture that scores best.
+async function verify(node) {
+  await checkPicture(node);
+  const useless = v => !!v && v !== "pending" && v.severity === "major", points = v => !v || v === "pending" ? 5 : v.ok ? 10 : v.score;
+  if (!useless(node.verify) || node.retried) return;
+  node.retried = true;
+  const snap = () => ({svg: node.svg, verify: node.verify, drawn: node.drawn, engine: node.engine});
+  let best = snap(); const first = node.svg, tried = new Set([String(node.drawn || node.picture_prompt).toLowerCase()]);
+  for (let round = 0; round < 2 && useless(node.verify); round++) {
+    const next = [node.alt_prompt, node.verify.better_prompt, best.verify.better_prompt].find(q => q && !tried.has(q.toLowerCase()));
+    if (!next) break;
+    tried.add(next.toLowerCase());
+    if (S.cur === node.id && !S.busy) status("That picture came out wrong — drawing a simpler one…");
+    try {
+      const d = await api("/api/draw", {prompt: next, title: node.title});
+      Object.assign(node, {svg: d.svg, drawn: d.prompt_used, engine: d.engine, sim: null});
+      if (S.cur === node.id) swapPicture(node);
+      await checkPicture(node, next, true);
+    } catch (e) { break; }
+    if (points(node.verify) > points(best.verify)) best = snap();
+  }
+  if (S.cur === node.id && !S.busy && !LIVE.loading) status(null);
+  const replaced = best.svg !== first;
+  if (node.svg !== best.svg) { Object.assign(node, best, {sim: null}); if (S.cur === node.id) swapPicture(node); }
+  setVerify(node); renderTree();
+  if (replaced && !useless(node.verify)) msgNote("Espresso’s first picture was wrong, so I replaced it with a simpler one.");
+}
+// Replace the picture of the level on screen (same level, better drawing): a quiet cross-fade, no zoom.
+function swapPicture(node) {
+  stopLive();
+  const old = currentLayer(), L = makeLayer(node); L.classList.add("current");
+  L.style.transition = "none"; L.style.opacity = "0"; vp.appendChild(L); L.getBoundingClientRect();
+  L.style.transition = "opacity .6s ease"; L.style.opacity = "1";
+  if (old) { clearTimeout(old._drift); old.classList.remove("current"); old.style.transition = "opacity .5s"; old.style.opacity = "0"; setTimeout(() => old.remove(), 600); }
+  finishReveal(node, L);
 }
 function toPng(svg) {
   return new Promise((ok, bad) => {
@@ -1818,8 +1951,8 @@ async function goWider(root, value) {
     renderGraph(); msgLevel(node, typing);
     const voice = prepareVoice(node.narration);
     status(`Espresso is drawing “${node.title}”…`);
-    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
-    node.svg = d.svg; node.state = "done";
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title, subject: node.subject, kind: node.picture_kind});
+    node.svg = d.svg; node.drawn = d.prompt_used; node.engine = d.engine; node.alt_prompt = d.alt_prompt; node.state = "done";
     revealOut(node, node._childLabel);
     status(null);
     setTimeout(() => narrate(node.narration, voice), 600);
@@ -2127,11 +2260,17 @@ function originOf(o, P, byKey) {
 // Gemini says where a part goes on screen when its physical quantity grows ("up", "right"…). We measure what the binding
 // really does at the drawn pose and flip it if it disagrees, so y-down and clockwise-positive never bite.
 function signFor(b, P, base, C) {
-  const want = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]}[b.dir]; if (!want) return 1;
-  const got = b.attr === "translateX" ? [1, 0] : b.attr === "translateY" ? [0, 1] : b.attr === "rotate" ? [-(P.center[1] - b.origin[1]), P.center[0] - b.origin[0]] : null;
-  if (!got) return 1;
-  const dot = got[0] * want[0] + got[1] * want[1], len = Math.hypot(got[0], got[1]);
-  if (!(len > 1e-6) || Math.abs(dot) < 0.15 * len) return 1;
+  const spin = b.attr === "rotate" && (b.dir === "clockwise" ? 1 : b.dir === "counterclockwise" ? -1 : 0);
+  let dot = spin;   // > 0: a growing expr value already moves the part the stated way
+  if (!spin) {
+    const want = {left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1]}[b.dir]; if (!want) return 1;
+    const got = b.attr === "translateX" ? [1, 0] : b.attr === "translateY" ? [0, 1] : b.attr === "rotate" ? [-(P.center[1] - b.origin[1]), P.center[0] - b.origin[0]] : null;
+    if (!got) return 1;
+    const len = Math.hypot(got[0], got[1]); dot = got[0] * want[0] + got[1] * want[1];
+    // turning about (almost) its own centre: "up"/"down" says nothing about the direction, so do not guess
+    if (b.attr === "rotate" && len < 0.12 * Math.hypot(P.bbox[2], P.bbox[3])) return 1;
+    if (!(len > 1e-6) || Math.abs(dot) < 0.15 * len) return 1;
+  }
   const named = b.src.match(/[A-Za-z_]\w*/g) || [], params = C.spec.params.map(p => p.id);
   const order = [...named.filter(x => C.ids.includes(x)), ...C.ids, ...named.filter(x => params.includes(x))];
   for (const id of order) {   // the quantity this binding follows: the first variable that actually changes it
@@ -2149,13 +2288,24 @@ function compileSpec(spec, idx) {
   C.check = spec.challenge ? compileExpr(spec.challenge.check) : null;
   // x' = v: while x is being dragged its velocity is held at zero
   C.vel = {}; C.ids.forEach(id => { const src = String(spec.equations[id] ?? "").trim(); C.vel[id] = C.ids.includes(src) && src !== id ? [src] : []; });
-  idx.list.forEach(P => { P.tf = []; P.styles = []; P.M = null; P.dash = 0; P.moves = false; });
+  idx.list.forEach(P => { P.tf = []; P.styles = []; P.M = null; P.dash = 0; P.moves = false; P.parent = null; P.pin = false; });
   const use = key => { const P = idx.byKey.get(key); if (P && !C.parts.includes(P)) C.parts.push(P); return P; };
   for (const b of spec.bindings || []) {
     const P = use(b.part); if (!P) continue;
     const f = compileExpr(b.expr);
     if (TF.includes(b.attr)) { P.tf.push({attr: b.attr, f, src: String(b.expr), dir: b.increase_moves, origin: originOf(b.origin, P, idx.byKey), v0: 0, sign: 1}); P.moves = true; }
     else P.styles.push({attr: b.attr, f, range: b.range || [0, 1], colors: (b.colors || ["#9CC7F0", "#E5533C"]).map(hexRgb)});
+  }
+  for (const a of spec.attach || []) {   // the child inherits the carrier's motion: bound once, connected at every angle
+    const P = use(a.part), Q = use(a.to); if (!P || !Q || P === Q) continue;
+    let loop = false; for (let n = Q, i = 0; n && i < 8; n = n.parent, i++) if (n === P) loop = true;
+    if (loop) continue;
+    P.parent = Q; P.pin = a.mode === "pin"; P.moves = true;
+    if (P.pin) {   // an upright rider follows the point where it touches its carrier
+      const [x, y, w, h] = P.bbox, qb = {x: Q.bbox[0], y: Q.bbox[1], w: Q.bbox[2], h: Q.bbox[3]};
+      P.pinAt = [[x + w / 2, y], [x + w / 2, y + h], [x, y + h / 2], [x + w, y + h / 2], P.center]
+        .map(q => [distToBox({x: q[0], y: q[1]}, qb), q]).sort((u, v) => u[0] - v[0])[0][1];
+    }
   }
   C.vectors = (spec.vectors || []).map(v => ({label: v.label, at: Array.isArray(v.at) ? v.at : use(v.at), dx: compileExpr(v.dx), dy: compileExpr(v.dy), color: v.color})).filter(v => v.at);
   C.trails = (spec.trails || []).map(t => ({P: use(t.part), color: t.color, pts: []})).filter(t => t.P);
@@ -2172,7 +2322,16 @@ function compileSpec(spec, idx) {
   C.parts.forEach(P => P.tf.forEach(b => { const v = b.f(base), sc = b.attr.startsWith("scale"); b.v0 = Number.isFinite(v) ? v : (sc ? 1 : 0); if (sc && Math.abs(b.v0) < 1e-9) b.v0 = 1; b.sign = signFor(b, P, base, C); }));
   return C;
 }
-function partMatrix(P, env) {
+function partMatrix(P, env, depth = 0) {
+  const own = ownMatrix(P, env), Q = P.parent;
+  if (!Q || depth > 6) return own;
+  const pm = partMatrix(Q, env, depth + 1);
+  if (!P.pin) return mmul(pm, own);
+  const c = mapPt(own, P.pinAt || P.center), q = mapPt(pm, c);
+  own[4] += q[0] - c[0]; own[5] += q[1] - c[1];
+  return own;
+}
+function ownMatrix(P, env) {
   let tx = 0, ty = 0, rot = 0, ro = null, sx = 1, sy = 1, so = null;
   for (const b of P.tf) {
     const v = b.f(env); if (!Number.isFinite(v)) continue;
@@ -2229,7 +2388,7 @@ async function bringToLife(fresh) {
     LIVE.loading = true; status("Gemini is working out how it moves…");
     try {
       const png = await toPng(node.svg).catch(() => "");
-      node.sim = await api("/api/simulate", {topic: S.topic, title: node.title, narration: node.narration, brief: node.sim_brief || "", key: node.picture_prompt, viewBox: svg.getAttribute("viewBox"), parts: idx.summary, png, fresh: !!fresh});
+      node.sim = await api("/api/simulate", {topic: S.topic, title: node.title, narration: node.narration, brief: node.sim_brief || "", key: node.drawn || node.picture_prompt, viewBox: svg.getAttribute("viewBox"), parts: idx.summary, png, fresh: !!fresh});
     } catch (e) { msgErr("Could not bring it to life: " + e.message); return; }
     finally { LIVE.loading = false; status(null); }
   }
@@ -2490,11 +2649,13 @@ async function goExperiment(idea) {
     S.nodes[node.id] = node; S.order.push(node.id); if (parent) parent.children[ckey] = node.id;
     msgLevel(node, typing); narrate(node.narration);
     status(`Espresso is drawing “${node.title}”…`);
-    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title});
-    node.svg = d.svg; $("start").classList.add("gone"); reveal(node, "in");
+    const d = await api("/api/draw", {prompt: node.picture_prompt, title: node.title, subject: node.subject, kind: node.picture_kind});
+    node.svg = d.svg; node.drawn = d.prompt_used; node.engine = d.engine; node.alt_prompt = d.alt_prompt; $("start").classList.add("gone"); reveal(node, "in");
   } catch (e) { typing.remove(); msgErr("Could not build the experiment: " + e.message); releaseZoom(); stopSpeak(); node = null; }
   finally { S.busy = false; status(null); }
-  if (node?.svg) setTimeout(() => { if (S.cur === node.id) bringToLife(); }, 1300);   // wait for the zoom-in to settle, then start it
+  if (!node?.svg) return;
+  if (node.engine === "generated") await verify(node); else verify(node);   // library diagrams are exact: check them in the background
+  setTimeout(() => { if (S.cur === node.id && !LIVE.on) bringToLife(); }, node.engine === "generated" ? 300 : 1300);   // let the zoom-in settle
 }
 async function askExperiments() {
   if (S.busy) return toast("Still drawing…");

@@ -55,6 +55,18 @@ browser: RK4 integrator â†’ bindings move/rotate/scale/recolour the SVG parts â†
   when its quantity grows; the engine derives the sign. That keeps y-down / clockwise mistakes out of the picture.
 - Dragging is generic: the pointer pulls on whichever state variable (or parameter) moves the grabbed part.
 - Espresso is called **once per scene**; all motion is client-side at 60 fps. SVG and SimSpec are cached on disk.
+- Parts that ride on other parts are **attached** (`rigid` or `pin`): the motion is bound once, on the carrier, and
+  the weights on a see-saw or the arrows on a beam stay connected at every angle.
+
+### Pictures you can trust
+
+Espresso answers either from its library of exact textbook diagrams (seconds, correct) or with a freshly generated
+illustration (slower, sometimes wrong). Deep Zoom plays to that:
+
+- the planner asks for short, plain, textbook-style pictures, and every request is sent together with a plain
+  "labelled diagram of <subject>"; a library diagram always wins and is on screen in 2-3 seconds;
+- Gemini fact-checks every picture and grades it; a useless one is replaced automatically by a simpler request (up to
+  two tries) and the best-scoring picture stays.
 
 ## Run
 

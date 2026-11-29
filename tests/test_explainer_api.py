@@ -1,4 +1,4 @@
-import json, unittest
+import json, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 import deepzoom
@@ -15,7 +15,10 @@ def fake(*answers):
     q = list(answers); return mock.patch.object(deepzoom, "gemini", side_effect=lambda *a, **k: q.pop(0))
 
 class Api(unittest.TestCase):
-    def setUp(self): deepzoom.KEYS["gemini"] = "test"
+    def setUp(self):   # never write to the real deepzoom_cache
+        deepzoom.KEYS["gemini"] = "test"
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        p = mock.patch.object(deepzoom, "CACHE", Path(tmp.name)); p.start(); self.addCleanup(p.stop)
     def test_propose_returns_valid_skeleton(self):
         with fake(SKEL): r = deepzoom.api_explainer_propose({"topic": "respiration", "parts": [], "depth": "deep"})
         self.assertEqual([p["id"] for p in r["skeleton"]["processes"]], ["glycolysis", "krebs", "etc", "no_oxygen", "stages"])

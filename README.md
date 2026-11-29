@@ -229,12 +229,12 @@ sequenceDiagram
     participant T as Teacher (browser)
     participant S as wonderflow server
     participant V as Vonage Verify v2
-    T->>S: Trigger: "Verify as educator" + work email  (POST /api/educator/start)
-    S->>S: classify(): university / work domain? free-mail & disposable refused; rate limits
-    S->>V: POST /v2/verify {brand, code_length: 6, workflow:[{channel:"email", to}]}
+    T->>S: Trigger: Verify as educator + work email (POST /api/educator/start)
+    S->>S: Check the address (university or work domain, no free or disposable mail) and rate limits
+    S->>V: POST /v2/verify (brand, 6-digit code, email channel)
     V-->>T: Delivery: 6-digit code by email
     T->>S: Verification: code  (POST /api/educator/check)
-    S->>V: POST /v2/verify/{request_id} {code}
+    S->>V: POST /v2/verify/request_id (code)
     V-->>S: 200 ok · 400 wrong · 410 expired
     S-->>T: Result: ✔ Verified · institution name + opaque token (server stores only its hash)
 ```

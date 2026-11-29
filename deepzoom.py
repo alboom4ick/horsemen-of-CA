@@ -30,6 +30,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import explainer
+from exprcheck import EXPR_HELP
+
 HERE = Path(__file__).resolve().parent
 CACHE = HERE / "deepzoom_cache"
 WEB_DIST = HERE / "web" / "dist"   # the React app (cd web && npm install && npm run build); the classic page stays at /classic
@@ -119,10 +122,6 @@ ACTIONS = {
                  "The picture must show the answer."),
 }
 
-EXPR_HELP = """Expressions are plain math strings: numbers, the ids you declared (state, params, derived), t (time in s), pi,
-+ - * / % ^, comparisons (< > <= >= == !=), && || !, cond ? a : b, and ONLY these functions: sin cos tan asin acos atan atan2(y,x)
-sqrt abs exp ln log10 min max pow sign floor ceil round hypot clamp(x,lo,hi) step(x) deg(radians) rad(degrees).
-No other names, no code, no strings."""
 
 SYSTEM_SIM = """You turn a static textbook picture into a running, interactive simulation (PhET style) for DEEP ZOOM LIVE.
 The picture is vector art drawn by the Espresso model. You receive it as a PNG, plus its SVG VIEWBOX and PARTS: every named vector
@@ -789,8 +788,16 @@ def api_whatif(req):
             f"CURRENT SIMSPEC:\n{json.dumps(spec, ensure_ascii=False)}\nCURRENT VALUES: {json.dumps(values)}\n"
             f"LEARNER SAYS: {str(req.get('question', ''))[:300]}")
 
+    locked = bool(req.get("locked"))
+    old_ids = {x["id"] for k in ("state", "params") for x in spec.get(k) or []}
+
     def apply(res, with_patch):
         new = merge_patch(spec, res.get("patch") if with_patch else None)
+        if locked:   # the learner has not approved new ids yet: keep the old ones, drop the added ones
+            drop = {x["id"] for k in ("state", "params") for x in new.get(k) or []} - old_ids
+            for k in ("state", "params"):
+                new[k] = [x for x in new.get(k) or [] if x["id"] not in drop]
+            new["equations"] = {k: v for k, v in (new.get("equations") or {}).items() if k not in drop}
         want = res.get("params") if isinstance(res.get("params"), dict) else {}
         for p in new.get("params") or []:
             v = num(want.get(p.get("id")))
@@ -815,10 +822,83 @@ def api_whatif(req):
             new = apply(res, False)   # keep at least the parameter changes
         except ValueError:
             new = spec
+    say, extra = str(res.get("say") or "Done.")[:500], {}
+    if locked:
+        added = merge_patch(spec, res.get("patch")) if isinstance(res.get("patch"), dict) else spec
+        added = {x["id"]: x for k in ("state", "params") for x in added.get(k) or []}
+        need = sorted(set(added) - old_ids)
+        if need:
+            names = ", ".join(str(added[i].get("label") or i) for i in need)
+            say = f"{say} This would add {names} ({', '.join(need)}) to the model; approve it to continue."[:700]
+            extra = {"needs_approval": need}
     ids = {s["id"] for s in new["state"]}
     state = {k: num(v) for k, v in (res.get("state") or {}).items() if k in ids and num(v) is not None} \
         if isinstance(res.get("state"), dict) else {}
-    return {"say": str(res.get("say") or "Done.")[:500], "spec": new, "state": state, "restart": bool(res.get("restart"))}
+    return {"say": say, "spec": new, "state": state, "restart": bool(res.get("restart")), **extra}
+
+
+def api_explainer_propose(req):
+    depth = req.get("depth") or "moderate"
+    if depth not in explainer.DEPTHS:
+        raise ApiError(400, f"depth must be one of {', '.join(explainer.DEPTHS)}")
+    parts = clean_parts(req)
+    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+            f"EXPERIMENT BRIEF: {str(req.get('brief') or '')[:2000] or '(none)'}\nDEPTH: {depth}\n"
+            f"PARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
+    err, sk = None, None
+    for _ in range(2):
+        fix = [{"text": explainer.repair_text(err)}] if err else []
+        raw = gemini(explainer.SYSTEM_PROPOSE, [{"text": user}] + fix, LIVE_THINKING)
+        if isinstance(raw, dict):
+            raw = {**raw, "meta": {**(raw.get("meta") if isinstance(raw.get("meta"), dict) else {}), "depth": depth}}
+        try:
+            sk = explainer.validate_skeleton(raw)
+            break
+        except explainer.SpecError as e:
+            err = e.errors
+            print(f"    skeleton rejected: {e}")
+    if sk is None:
+        raise ApiError(502, "Gemini could not propose a valid skeleton: " + "; ".join(err))
+    return {"skeleton": sk}
+
+
+def api_explainer_compile(req):
+    try:
+        skeleton = explainer.validate_skeleton(req.get("skeleton"))
+    except explainer.SpecError as e:
+        raise ApiError(400, "Bad skeleton: " + "; ".join(e.errors))
+    parts = clean_parts(req)
+    keys = [p["key"] for p in parts]
+    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), skeleton, keys], sort_keys=True).encode()).hexdigest()[:20]
+    f = CACHE / f"explainer_{ck}.json"
+    if f.exists() and not req.get("fresh"):
+        return json.loads(f.read_text(encoding="utf-8"))
+    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+            f"SKELETON:\n{json.dumps(skeleton, ensure_ascii=False)}\nVIEWBOX: {str(req.get('viewBox', ''))[:80]}\n"
+            f"PARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
+    content = [{"text": user}]
+    png = str(req.get("png", "")).split(",")[-1]
+    if png:
+        content.append({"inlineData": {"mimeType": "image/png", "data": png}})
+    err, result = None, None
+    for _ in range(2):   # one normal try, one repair with the validator's errors
+        fix = [{"text": explainer.repair_text(err)}] if err else []
+        raw = gemini(explainer.SYSTEM_COMPILE, content + fix, LIVE_THINKING)
+        try:
+            explainer.check_lock(raw, skeleton)
+            spec = explainer.validate_explainer(raw, keys)
+            sim = validate_spec(explainer.compile_to_simspec(spec), keys)
+            result = {"explainer": spec, "sim": sim}
+            break
+        except explainer.SpecError as e:
+            err = e.errors
+        except ValueError as e:
+            err = [str(e)]
+        print(f"    explainer rejected: {'; '.join(err)}")
+    if result is None:
+        raise ApiError(502, "Gemini could not build a valid explainer: " + "; ".join(err))
+    f.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return result
 
 
 def api_experiment(req):
@@ -848,7 +928,8 @@ def api_experiments(req):
 
 ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify,
           "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment,
-          "/api/experiments": api_experiments}
+          "/api/experiments": api_experiments,
+          "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
 RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
 

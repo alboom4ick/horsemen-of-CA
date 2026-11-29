@@ -1,6 +1,11 @@
 """Expression grammar checker shared by deepzoom.py and explainer.py (stdlib only)."""
 import re
 
+EXPR_HELP = """Expressions are plain math strings: numbers, the ids you declared (state, params, derived), t (time in s), pi,
++ - * / % ^, comparisons (< > <= >= == !=), && || !, cond ? a : b, and ONLY these functions: sin cos tan asin acos atan atan2(y,x)
+sqrt abs exp ln log10 min max pow sign floor ceil round hypot clamp(x,lo,hi) step(x) deg(radians) rad(degrees).
+No other names, no code, no strings."""
+
 FUNCS = {"sin": 1, "cos": 1, "tan": 1, "asin": 1, "acos": 1, "atan": 1, "atan2": 2, "sqrt": 1, "abs": 1, "exp": 1,
          "ln": 1, "log": 1, "log10": 1, "min": -1, "max": -1, "pow": 2, "sign": 1, "floor": 1, "ceil": 1, "round": 1,
          "hypot": -1, "clamp": 3, "step": 1, "deg": 1, "rad": 1}

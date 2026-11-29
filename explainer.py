@@ -1,8 +1,9 @@
 """ExplainerSpec: validator (stdlib only). Later tasks add the compiler and endpoints to this module."""
 import copy
+import json
 import re
 
-from exprcheck import RESERVED, check_expr, names_in
+from exprcheck import EXPR_HELP, RESERVED, check_expr, names_in
 
 SPEC_VERSION = "1.0"
 DEPTHS = ("basic", "moderate", "deep")
@@ -620,3 +621,150 @@ def compile_to_simspec(spec):
             sim[k] = copy.deepcopy(spec[k])
     _check_sizes(sim)
     return sim
+
+
+# ----------------------------------------------------------------------------------------------
+# Skeleton, lock and prompts (propose -> approve -> compile)
+# ----------------------------------------------------------------------------------------------
+SKELETON_WIDGETS = ("slider", "toggle", "select", "stepper", "button", "drag")
+DEPTH_MEANING = {
+    "basic": "one overall idea, everyday words, no formulas on screen",
+    "moderate": "the main stages or mechanism with its key quantities",
+    "deep": "stage-level detail, quantitative readouts, and the limits of the model in simplifications",
+}
+
+
+def validate_skeleton(sk):
+    """Checks the proposed/approved skeleton; returns a deep copy or raises SpecError."""
+    if not isinstance(sk, dict):
+        raise SpecError(["skeleton: must be a JSON object"])
+    sk = copy.deepcopy(sk)
+    errs = []
+    depth = _dict(sk.get("meta")).get("depth")
+    if depth not in DEPTHS:
+        raise SpecError([f"meta.depth: {depth!r} is not one of {', '.join(DEPTHS)}"])
+    lim = LIMITS_BY_DEPTH[depth]
+    for key in ("objects", "processes", "controls", "learning_goals"):
+        n = len(_list(sk.get(key)))
+        if n > lim[key]:
+            errs.append(f"{key}: {n} > {lim[key]} allowed at depth '{depth}'")
+    for key, extra in (("objects", "kind"), ("processes", "type"), ("controls", "widget")):
+        seen = set()
+        for i, item in enumerate(_list(sk.get(key))):
+            if not isinstance(item, dict):
+                errs.append(f"{key}[{i}]: must be an object")
+                continue
+            iid = item.get("id")
+            if not isinstance(iid, str) or not ID_RE.match(iid):
+                errs.append(f"{key}[{i}].id: {iid!r} must match ^[a-z][a-z0-9_]{{0,19}}$")
+            elif iid in seen:
+                errs.append(f"{key}[{i}].id: '{iid}' is duplicated")
+            elif iid in RESERVED_IDS or iid in RESERVED or iid.startswith(RESERVED_PREFIXES):
+                errs.append(f"{key}[{i}].id: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*)")
+            else:
+                seen.add(iid)
+            if not isinstance(item.get(extra), str) or not item.get(extra):
+                errs.append(f"{key}[{i}].{extra}: required")
+            elif key == "processes" and item[extra] not in PROCESS_TYPES:
+                errs.append(f"processes[{i}].type: '{item[extra]}' is not one of {', '.join(PROCESS_TYPES)}")
+            elif key == "controls" and item[extra] not in SKELETON_WIDGETS:
+                errs.append(f"controls[{i}].widget: '{item[extra]}' is not one of {', '.join(SKELETON_WIDGETS)}")
+    if not _list(sk.get("objects")):
+        errs.append("objects: at least one object is required")
+    if not _list(sk.get("processes")):
+        errs.append("processes: at least one process is required")
+    if errs:
+        raise SpecError(errs)
+    return sk
+
+
+def check_lock(spec, skeleton):
+    """The compiled spec may only use the approved skeleton's ids, depth and process types."""
+    spec, skeleton, errs = _dict(spec), _dict(skeleton), []
+    sd, kd = _dict(spec.get("meta")).get("depth"), _dict(skeleton.get("meta")).get("depth")
+    if sd != kd:
+        errs.append(f"meta.depth: '{sd}' differs from the approved skeleton's depth '{kd}'")
+    for key in ("objects", "processes"):
+        allowed = {x.get("id") for x in _dicts(skeleton.get(key))}
+        for x in _dicts(spec.get(key)):
+            if x.get("id") not in allowed:
+                errs.append(f"{key}: '{x.get('id')}' is not in the approved skeleton")
+    types = {p.get("id"): p.get("type") for p in _dicts(skeleton.get("processes"))}
+    for p in _dicts(spec.get("processes")):
+        if p.get("id") in types and p.get("type") != types[p["id"]]:
+            errs.append(f"processes: '{p['id']}' has type '{p.get('type')}', the approved skeleton says '{types[p['id']]}'")
+    ctl = {c.get("id") for c in _dicts(skeleton.get("controls"))}
+    for q in _dicts(spec.get("quantities")):
+        if q.get("role") in ("param", "bool", "enum") and q.get("id") not in ctl:
+            errs.append(f"quantities: {q.get('role')} quantity '{q.get('id')}' is not a control in the approved skeleton")
+    if errs:
+        raise SpecError(errs)
+
+
+def envelope(role, context, task, output, constraints):
+    """role / context / task / output / constraints: the same shape for every Gemini call."""
+    return (f"ROLE: {role}\n\nCONTEXT:\n{json.dumps(context, ensure_ascii=False)}\n\nTASK: {task}\n\n"
+            f"OUTPUT: {output}\n\nCONSTRAINTS:\n" + "\n".join(f"- {c}" for c in constraints))
+
+
+def depth_block():
+    lines = ["DEPTH (meta.depth decides how much the explainer carries; the learner chose it):"]
+    for d in DEPTHS:
+        L = LIMITS_BY_DEPTH[d]
+        lines.append(f"- {d}: {DEPTH_MEANING[d]}. Limits: objects <= {L['objects']}, processes <= {L['processes']}, "
+                     f"controls <= {L['controls']}, quantities <= {L['quantities']}, presets <= {L['presets']}, "
+                     f"plots <= {L['plots']}, readouts <= {L['readouts']}, narration <= {L['narration']} lines of "
+                     f"<= {L['narration_chars']} chars, learning_goals <= {L['learning_goals']}.")
+    return lines
+
+
+SCHEMA_SUMMARY = """ExplainerSpec 1.0 top level: spec_version ("1.0"), meta {topic,title,domain,level,language,depth}, learning_goals [str],
+scope {includes[], excludes[], simplifications[]}, objects [{id,label,kind,inside?,part?,formula?}] (kind: body, particle, molecule,
+compartment, membrane, organelle, organism, field, wave, path, instrument, source), quantities [{id,label,unit,role,min,max,init|value,
+of?}] (role: state, param, derived, count, enum, bool), processes [{id,label,type,...}] typed: dynamics {equations per state},
+reaction {where,reactants[{species,n}],products[{species,n}],rate,balance_check[elements],energy?}, transport {species,from,to,via?,
+mode passive|facilitated|active,rate}, transition {states,initial,transitions[{from,to,when|after}]}, agents {count,rules}, law
+{sets:{quantity:expr}}, event {when,set,say}, sequence {steps[process ids],advance auto|click}; controls [{quantity,widget,label}],
+presets [{label,set:{param:value}}], clock {unit,time_scale}, views {bindings,attach,vectors,trails,flows,plots,particles,readouts},
+narration [{at,say}], challenge {goal,check}, what_if [str]."""
+
+_PROCESS_HINTS = ("dynamics (an ODE) for motion and forces, reaction for chemistry and biochemistry, transport for membranes and "
+                  "compartments, transition for gated or attached states, agents for populations, law for static relations, "
+                  "sequence for staged processes, event for one-off instant changes")
+
+SYSTEM_PROPOSE = envelope(
+    "explainer designer for school/university students",
+    {"inputs": "TOPIC, LEVEL, NARRATION, EXPERIMENT BRIEF and the picture's PARTS are given in the user message",
+     "DEPTH": depth_block()},
+    "Propose the skeleton of one explainer for the topic: what it contains and what it leaves out, for the learner to approve.",
+    'ONLY a JSON object {"meta": {topic,title,domain,level,language,depth}, "learning_goals": [str], '
+    '"scope": {includes[], excludes[], simplifications[]}, "objects": [{id,label,kind}], '
+    '"processes": [{id,label,type}], "controls": [{id,label,widget}]}. The skeleton only: no equations, no bindings. '
+    "ids match ^[a-z][a-z0-9_]{0,19}$. A control id is the id of the quantity it will drive.",
+    ["Object, process and control counts and learning goals stay within the limits of the requested meta.depth (see DEPTH).",
+     f"Choose each process type from {', '.join(PROCESS_TYPES)}: {_PROCESS_HINTS}.",
+     "scope.excludes lists 2-5 tempting but off-topic items; they may not appear in any label.",
+     "scope.simplifications states every illustrative number (for example 'about 30 ATP per glucose').",
+     "Control widgets: slider, toggle, select or stepper.",
+     "Say only what is established science, at the requested depth."])
+
+SYSTEM_COMPILE = envelope(
+    "simulation compiler",
+    {"inputs": "TOPIC, LEVEL, NARRATION, SKELETON (the approved skeleton JSON), PARTS (SVG parts, may be empty) and VIEWBOX "
+               "are given in the user message",
+     "DEPTH": depth_block(), "EXPR_HELP": EXPR_HELP},
+    "Return a full ExplainerSpec 1.0 that uses ONLY the object, process and control ids of the approved skeleton and keeps its "
+    "meta.depth, scope and process types.",
+    "ONLY the ExplainerSpec JSON object. Schema summary: " + SCHEMA_SUMMARY.replace("\n", " "),
+    ["Use only skeleton object, process and control ids; never add or rename them, never change meta.depth or a process type.",
+     "Every param, bool and enum quantity is a skeleton control id and has an entry in controls.",
+     "Keep counts per molecule species (role count, 'of' the species) and give formulas on molecules so reactions balance; "
+     "list the elements in balance_check.",
+     "Units are SI. Expressions use only declared ids and the EXPR_HELP grammar.",
+     "Stay within the DEPTH limits; scope.excludes terms may not appear in labels, narration or process names.",
+     "Bind views to the given PARTS keys only; with no PARTS, use particles and readouts, no bindings.",
+     "The challenge check must be false at the start values."])
+
+
+def repair_text(errors):
+    return "Your previous answer was rejected:\n" + "\n".join(f"- {e}" for e in errors) + "\nReturn the corrected, complete JSON."

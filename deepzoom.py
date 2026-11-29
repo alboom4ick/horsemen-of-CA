@@ -14,7 +14,8 @@ Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY — from the environment, from a .env fi
        or asked in the terminal. With GRADIUM_API_KEY the narrator speaks with Gradium and the microphone uses Gradium
        speech recognition; DEEPZOOM_VOICE=browser keeps the browser's built-in voice.
 Optional: TAVILY_API_KEY (web facts + sources for every level), GEMINI_MODEL (default gemini-4-neon), GRADIUM_VOICE_ID,
-          PORT (default 8020).
+          PORT (default 8020), GEMINI_FALLBACK_MODEL (a spare model used while the main one is overloaded or out of
+          quota), GEMINI_CONCURRENCY / ESPRESSO_CONCURRENCY (calls in flight per service, default 4).
 """
 import base64
 import hashlib
@@ -23,6 +24,7 @@ import json
 import math
 import mimetypes
 import os
+import random
 import re
 import threading
 import time
@@ -35,6 +37,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
 import flows
+import schemas
 import storage
 import verification
 from exprcheck import EXPR_HELP
@@ -339,9 +342,24 @@ def log(msg):
 
 
 class ApiError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, retry_after=None):
         super().__init__(scrub(message))
         self.status = status
+        self.retry_after = retry_after   # seconds the upstream asked us to wait (Retry-After / Gemini RetryInfo), or None
+
+
+def retry_delay(headers, err):
+    """How long the upstream asked us to wait: Gemini puts it in error.details[RetryInfo].retryDelay ("37s", "1.5s"),
+    other services in a Retry-After header (seconds). None when neither says."""
+    for d in (err.get("details") if isinstance(err, dict) and isinstance(err.get("details"), list) else []):
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)s\s*", str(d.get("retryDelay", ""))) if isinstance(d, dict) else None
+        if m:
+            return float(m.group(1))
+    try:
+        v = float((headers or {}).get("Retry-After") or "")
+        return v if v >= 0 else None
+    except (TypeError, ValueError):
+        return None
 
 
 def post(url, body, headers, timeout):
@@ -353,39 +371,222 @@ def post(url, body, headers, timeout):
             return r.read(), r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         raw = e.read().decode(errors="replace")
+        err = None
         try:
-            msg = json.loads(raw)["error"]["message"]
+            err = json.loads(raw)["error"]
+            msg = err["message"]
         except (ValueError, KeyError, TypeError):
             msg = raw[:300]
-        raise ApiError(e.code, msg)
+        raise ApiError(e.code, msg, retry_delay(e.headers, err))
     except Exception as e:  # timeout, DNS, connection
         raise ApiError(504, str(e))
 
 
-def gemini(system, parts, thinking=None):
-    """thinking: None = model default, or "low" for the interactive live path (several times faster)."""
-    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
-    body = {"systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": parts}],
+# ----------------------------------------------------------------------------------------------
+# Upstream pacing: one queue per service for the whole server, polite retries, a spare Gemini model
+# ----------------------------------------------------------------------------------------------
+def env_num(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+class Limiter:
+    """Every thread of the server shares one Limiter per upstream service: at most `concurrent` calls in flight and at
+    least `gap` seconds between two starts. A level change fires several calls at once (plan, fact-check, simulation,
+    Espresso's two drawings); without a shared queue they hit the provider's rate limit together and all come back 429.
+    cool() pauses every new call after a 429, so the other threads stop knocking too. Quotas are per model, so the pause
+    is per key (the Gemini model): a spare model is not held up by the main one's quota."""
+
+    def __init__(self, name, concurrent, gap):
+        self.name, self.gap = name, gap
+        self.slots = threading.BoundedSemaphore(max(1, int(concurrent)))
+        self.lock = threading.Lock()
+        self.next_start, self.cool_until = 0.0, {}
+
+    def busy(self):
+        e = ApiError(503, f"{self.name} is busy right now — please try again.")
+        e.queued = True   # our own queue ran out of time: says nothing about the model's health
+        return e
+
+    def acquire(self, deadline, key=None):
+        """Waits for a slot and our turn; ApiError 503 when that would pass `deadline` (time.monotonic())."""
+        if not self.slots.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise self.busy()
+        with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next_start, self.cool_until.get(key, 0.0))
+            if start > deadline:
+                self.slots.release()
+                raise self.busy()
+            self.next_start = start + self.gap
+        if start > now:
+            time.sleep(start - now)
+
+    def release(self):
+        self.slots.release()
+
+    def cooling(self, key=None):
+        """Seconds left of the 429 pause for `key` (0 when none)."""
+        with self.lock:
+            return max(0.0, self.cool_until.get(key, 0.0) - time.monotonic())
+
+    def cool(self, seconds, key=None):
+        with self.lock:
+            self.cool_until[key] = max(self.cool_until.get(key, 0.0), time.monotonic() + seconds)
+
+
+GEMINI_LIMIT = Limiter("Gemini", env_num("GEMINI_CONCURRENCY", 4), env_num("GEMINI_GAP", 0.2))
+ESPRESSO_LIMIT = Limiter("Espresso", env_num("ESPRESSO_CONCURRENCY", 4), 0.55)   # Espresso allows 2 requests per second
+UPSTREAM_DEADLINE = 125   # seconds for one call with all its retries: the browser gives up on most routes at 130 s
+MAX_WAIT = 20             # a longer wait asked by the upstream (a used-up quota) fails at once instead of hanging
+OVERLOADED = (429, 500, 502, 503)
+
+
+def backoff(attempt):
+    """1 s, 2 s, 4 s … with ±50 % jitter, so threads that failed together do not all come back together."""
+    return min(8.0, 2.0 ** attempt) * (0.5 + random.random())
+
+
+def call_upstream(limiter, send, retries, deadline, retry_on=OVERLOADED, key=None):
+    """send(timeout) -> answer, through `limiter`. Retries `retry_on` statuses `retries` times with backoff (or the wait
+    the upstream asked for). A local timeout (504) is never retried: it would only add another two minutes.
+    After a 429 the wait is a cooldown on the shared queue, so every thread calling the same `key` waits it out once."""
+    attempt = 0
+    while True:
+        wait = 0.0
+        limiter.acquire(deadline, key)
+        try:
+            return send(min(120, max(1.0, deadline - time.monotonic())))
+        except ApiError as e:
+            if e.status not in retry_on:
+                raise
+            wait = e.retry_after if e.retry_after is not None else backoff(attempt)
+            if e.status == 429:
+                limiter.cool(min(wait, MAX_WAIT), key)
+            if attempt >= retries or wait > MAX_WAIT or time.monotonic() + wait + 5 > deadline:
+                if e.status == 429 and e.retry_after is not None and e.retry_after > MAX_WAIT:
+                    raise ApiError(429, f"{limiter.name} quota is used up for now — try again in about "
+                                        f"{math.ceil(e.retry_after)} s.", e.retry_after)
+                raise
+            log(f"    {limiter.name} {e.status}: retry in {wait:.1f} s")
+            attempt += 1
+            if e.status == 429:
+                wait = 0.0   # the cooldown above makes the next acquire() wait
+        finally:
+            limiter.release()
+        if wait:
+            time.sleep(wait)
+
+
+class ModelHealth:
+    """Remembers which Gemini model keeps answering 'overloaded'. After `trips` such failures within `window` seconds
+    the model rests for `rest` seconds and calls go straight to the spare model (GEMINI_FALLBACK_MODEL)."""
+
+    def __init__(self, trips=3, window=60.0, rest=90.0):
+        self.trips, self.window, self.rest = trips, window, rest
+        self.lock, self.fails, self.resting = threading.Lock(), {}, {}
+
+    def failed(self, model):
+        with self.lock:
+            now = time.monotonic()
+            fails = [t for t in self.fails.get(model, []) if now - t < self.window] + [now]
+            self.fails[model] = fails
+            if len(fails) >= self.trips and self.resting.get(model, 0) <= now:
+                self.resting[model] = now + self.rest
+                log(f"    Gemini {model} keeps failing: using the spare model for {self.rest:.0f} s")
+
+    def ok(self, model):
+        with self.lock:
+            self.fails.pop(model, None)
+
+    def is_resting(self, model):
+        with self.lock:
+            return self.resting.get(model, 0) > time.monotonic()
+
+
+GEMINI_HEALTH = ModelHealth()
+
+
+def gemini_models():
+    """The models to try, in order: the main one, then the spare one (if set). A main model that is resting, or still
+    waiting out a quota pause of more than 2 s, goes last."""
+    main = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
+    spare = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
+    if not spare or spare == main:
+        return [main]
+    tired = GEMINI_HEALTH.is_resting(main) or GEMINI_LIMIT.cooling(main) > 2
+    return [spare, main] if tired else [main, spare]
+
+
+NO_SCHEMA = {}   # model -> True when it does not know responseJsonSchema at all
+
+
+def gemini_once(model, system, contents, thinking, schema, deadline, retries):
+    """One model's raw answer, through the shared Gemini queue."""
+    body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
             "generationConfig": {"responseMimeType": "application/json"}}
     url, headers = f"{GEMINI_BASE}/models/{model}:generateContent", {"x-goog-api-key": KEYS["gemini"]}
-    if thinking and not NO_THINKING_LEVEL.get(model):
-        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": thinking}
-    raw, attempt = None, 0
-    while raw is None:   # a local timeout (504 from post) is never retried
+    use_schema = schema is not None and not NO_SCHEMA.get(model)
+    while True:
+        cfg = body["generationConfig"]
+        if thinking and not NO_THINKING_LEVEL.get(model):
+            cfg["thinkingConfig"] = {"thinkingLevel": thinking}
+        else:
+            cfg.pop("thinkingConfig", None)
+        if use_schema:
+            cfg["responseJsonSchema"] = schema
+        else:
+            cfg.pop("responseJsonSchema", None)
         try:
-            raw, _ = post(url, body, headers, 120)
+            raw, _ = call_upstream(GEMINI_LIMIT, lambda timeout: post(url, body, headers, timeout), retries, deadline,
+                                   key=model)
+            return raw
         except ApiError as e:
-            if e.status in (429, 500, 503) and attempt < 2:   # overloaded or rate-limited: a short pause usually fixes it
-                time.sleep((1, 3)[attempt])
-                attempt += 1
+            msg = str(e).lower()
+            if e.status == 400 and use_schema and "schema" in msg:
+                # "too many states for serving" (a schema too complex for this model) or an unknown field: the answer
+                # without a schema is still validated and repaired as before, so lose the schema, never the answer
+                log(f"    Gemini {model} refused the answer schema: {str(e)[:120]}")
+                if "unknown name" in msg or "cannot find field" in msg:
+                    NO_SCHEMA[model] = True
+                use_schema = False
                 continue
             # Only an error about the thinking level means this model does not take one; any other 400 (a bad image,
             # an invalid argument) must not switch every later call to the slow model default.
-            if e.status != 400 or "thinkingConfig" not in body["generationConfig"] or "think" not in str(e).lower():
+            if e.status != 400 or "thinkingConfig" not in cfg or "think" not in msg:
                 raise
             NO_THINKING_LEVEL[model] = True   # remember and use the model default from now on
-            del body["generationConfig"]["thinkingConfig"]
+
+
+def gemini(system, parts, thinking=None, schema=None, repair=None):
+    """thinking: None = model default, or "low" for the interactive live path (several times faster).
+    schema: the answer's JSON schema (schemas.py): Gemini then answers in exactly that shape.
+    repair: (previous answer, what was wrong) for a second try: Gemini sees its own answer as its earlier turn and fixes
+    it, instead of writing a new one from scratch that can break what was already right.
+    Calls go through one shared queue (GEMINI_LIMIT); an overloaded main model falls back to GEMINI_FALLBACK_MODEL."""
+    deadline = time.monotonic() + UPSTREAM_DEADLINE
+    contents = [{"role": "user", "parts": parts}]
+    if repair:
+        prev, fix = repair
+        contents += [{"role": "model", "parts": [{"text": json.dumps(prev, ensure_ascii=False)}]},
+                     {"role": "user", "parts": [{"text": fix}]}]
+    models = gemini_models()
+    raw = None
+    for i, model in enumerate(models):
+        last = i == len(models) - 1
+        try:   # with a spare model waiting, one quick retry and then switch: that is faster than waiting out an overload
+            raw = gemini_once(model, system, contents, thinking, schema, deadline, retries=3 if last else 1)
+            GEMINI_HEALTH.ok(model)
+            break
+        except ApiError as e:
+            if e.status not in OVERLOADED or getattr(e, "queued", False):
+                raise
+            GEMINI_HEALTH.failed(model)
+            if last or time.monotonic() + 5 > deadline:
+                raise
+            log(f"    Gemini {model} {e.status}: trying {models[i + 1]}")
     data = None
     try:
         data = json.loads(raw)
@@ -491,15 +692,9 @@ def espresso(prompt):
         except (OSError, ValueError):
             pass
         body = {"model": "espresso", "messages": [{"role": "user", "content": prompt}], "labels": True}
-        for attempt in range(3):
-            try:
-                raw, _ = post(ESPRESSO_URL, body, {"Authorization": f"Bearer {KEYS['espresso']}"}, 120)
-                break
-            except ApiError as e:   # a local timeout (504) is never retried: it would only add another 2 minutes
-                if e.status in (429, 502, 503) and attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-                raise
+        auth = {"Authorization": f"Bearer {KEYS['espresso']}"}
+        raw, _ = call_upstream(ESPRESSO_LIMIT, lambda timeout: post(ESPRESSO_URL, body, auth, timeout), 2,
+                               time.monotonic() + DRAW_DEADLINE - 5, retry_on=(429, 502, 503))
         try:
             svg = json.loads(raw)["choices"][0]["message"]["content"] or ""
         except (ValueError, KeyError, IndexError, TypeError):
@@ -646,7 +841,7 @@ def api_level(req):
         user += ("\n\nWEB FACTS (fresh web search; base the narration and the numbers on these and prefer them over memory; never "
                  "contradict them; leave out anything they disagree on). Also add to your JSON: \"sources\": [the numbers of the "
                  "facts you actually used].\n" + "\n".join(f"[{i + 1}] {x['title']} ({x['url']}): {x['content']}" for i, x in enumerate(facts)))
-    lvl = gemini(SYSTEM_LEVEL, [{"text": user}], LEVEL_THINKING)
+    lvl = gemini(SYSTEM_LEVEL, [{"text": user}], LEVEL_THINKING, schemas.LEVEL)
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
@@ -683,7 +878,7 @@ def api_options(req):
         system, n = SYSTEM_WIDER, 2
     else:
         system, n = SYSTEM_OPTIONS, 3
-    opts = gemini(system, [{"text": user}], LEVEL_THINKING)
+    opts = gemini(system, [{"text": user}], LEVEL_THINKING, schemas.options(n))
     opts = opts.get("options") if isinstance(opts, dict) and isinstance(opts.get("options"), list) else []
     return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:n]}
 
@@ -732,8 +927,7 @@ def api_draw(req):
                 "engine": engine_of(svg), "alt_prompt": fallback}
 
     threading.Thread(target=draw, args=("main", prompt), daemon=True).start()
-    if alt:
-        time.sleep(0.55)   # Espresso allows 2 requests per second
+    if alt:   # ESPRESSO_LIMIT keeps the two requests half a second apart (Espresso allows 2 per second)
         threading.Thread(target=draw, args=("alt", alt), daemon=True).start()
     while "main" not in box and time.time() < deadline:
         # the library answers within seconds: once the plain diagram is there and the planned picture is still being
@@ -776,7 +970,8 @@ def api_verify(req):
     if req.get("replacement"):
         user += ("\nNOTE: this is a simpler replacement picture for the same level. Judge only whether it correctly shows "
                  "the subject; it does not have to contain everything the narration mentions.")
-    res = gemini(SYSTEM_VERIFY, [{"text": user}, {"inlineData": {"mimeType": "image/png", "data": png}}])
+    res = gemini(SYSTEM_VERIFY, [{"text": user}, {"inlineData": {"mimeType": "image/png", "data": png}}],
+                 schema=schemas.VERIFY)
     sev = res.get("severity") if res.get("severity") in ("none", "minor", "major") else None
     # a missing (or non-boolean) "ok" follows the severity; a useless picture is never ok
     ok = (res["ok"] if isinstance(res.get("ok"), bool) else sev in (None, "none")) and sev != "major"
@@ -1072,10 +1267,9 @@ def api_simulate(req):
     if png:
         content.append({"inlineData": {"mimeType": "image/png", "data": png}})
     err, raw, spec = None, None, None
-    for _ in range(2):   # one normal try, one retry that shows Gemini what was wrong
-        fix = [{"text": f"Your previous SimSpec was rejected: {err}\nPrevious answer: {json.dumps(raw)[:6000]}\n"
-                        "Return the corrected, complete SimSpec."}] if err else []
-        raw = gemini(SYSTEM_SIM, content + fix, LIVE_THINKING)
+    for _ in range(2):   # one normal try, one retry that shows Gemini its answer and what was wrong
+        fix = (raw, f"Your SimSpec was rejected: {err}\nReturn the corrected, complete SimSpec.") if err else None
+        raw = gemini(SYSTEM_SIM, content, LIVE_THINKING, schemas.simspec(keys), fix)
         try:
             spec = validate_spec(raw, keys)
             break
@@ -1157,7 +1351,8 @@ def api_whatif(req):
 
     err, res, new = None, {}, None
     for _ in range(2):
-        res = gemini(SYSTEM_WHATIF, [{"text": user + (f"\nYour previous answer was rejected: {err}. Fix it." if err else "")}], LIVE_THINKING)
+        fix = (res, f"Your answer was rejected: {err}. Fix it and return the complete corrected JSON.") if err else None
+        res = gemini(SYSTEM_WHATIF, [{"text": user}], LIVE_THINKING, schemas.whatif(keys), fix)
         if not isinstance(res, dict):
             res, err = {}, "the answer must be a JSON object"
             continue
@@ -1233,8 +1428,8 @@ def api_explainer_propose(req):
         user += f"\nTHE LEARNER ALSO WANTS: {want}"
     err, sk = None, None
     for _ in range(2):
-        fix = [{"text": explainer.repair_text(err)}] if err else []
-        raw = gemini(explainer.SYSTEM_PROPOSE, [{"text": user}] + fix, LIVE_THINKING)
+        fix = (raw, explainer.repair_text(err)) if err else None
+        raw = gemini(explainer.SYSTEM_PROPOSE, [{"text": user}], LIVE_THINKING, schemas.skeleton(depth), fix)
         if isinstance(raw, dict):
             raw = {**raw, "meta": {**(raw.get("meta") if isinstance(raw.get("meta"), dict) else {}), "depth": depth}}
         try:
@@ -1274,10 +1469,11 @@ def api_explainer_compile(req):
     png = str(req.get("png", "")).split(",")[-1]
     if png:
         content.append({"inlineData": {"mimeType": "image/png", "data": png}})
-    err, result = None, None
-    for _ in range(2):   # one normal try, one repair with the validator's errors
-        fix = [{"text": explainer.repair_text(err)}] if err else []
-        raw = gemini(explainer.SYSTEM_COMPILE, content + fix, LIVE_THINKING)
+    err, result, answer = None, None, None
+    for _ in range(2):   # one normal try, one repair: Gemini's own answer plus the validator's errors
+        fix = (answer, explainer.repair_text(err)) if err else None
+        # No answer schema here (schemas.py explains why: on this big spec it made the answers worse)
+        raw = answer = gemini(explainer.SYSTEM_COMPILE, content, LIVE_THINKING, None, fix)
         try:
             raw = explainer.lock_scope(raw, skeleton)   # the learner's "leave out" terms are always enforced
             explainer.check_lock(raw, skeleton)
@@ -1306,7 +1502,7 @@ def api_experiment(req):
         raise ApiError(400, "Describe the experiment first")
     user = (f"TOPIC: {txt(req.get('topic'), 300)}\n{lens_line(req)}PATH SO FAR: {path_text(req.get('path'))}\n"
             f"EXPERIMENT IDEA: {idea}\n{depth_line}")
-    lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING)
+    lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING, schemas.EXPERIMENT)
     for k in ("title", "narration", "picture_prompt", "sim_brief"):
         if not isinstance(lvl, dict) or not lvl.get(k):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
@@ -1341,7 +1537,7 @@ def api_intent(req):
     if text.lower() in _intent_cache:
         return _intent_cache[text.lower()]
     try:
-        r = gemini(SYSTEM_INTENT, [{"text": text}], LIVE_THINKING)
+        r = gemini(SYSTEM_INTENT, [{"text": text}], LIVE_THINKING, schemas.INTENT)
     except ApiError:
         return {"kind": "explore", "idea": ""}   # never block the start: the old behaviour is the fallback
     kind = "experiment" if str(r.get("kind", "")).strip().lower() == "experiment" else "explore"
@@ -1356,7 +1552,7 @@ def api_experiments(req):
     user = (f"TOPIC: {txt(req.get('topic'), 300) or '(none yet: suggest classic school physics experiments)'}\n"
             f"{lens_line(req)}"
             f"PATH SO FAR: {path_text(path)}\nCURRENT LEVEL: {path[-1] if path else '(none)'}")
-    opts = gemini(SYSTEM_EXPERIMENTS, [{"text": user}], LIVE_THINKING)
+    opts = gemini(SYSTEM_EXPERIMENTS, [{"text": user}], LIVE_THINKING, schemas.EXPERIMENTS)
     opts = opts.get("options") if isinstance(opts, dict) and isinstance(opts.get("options"), list) else []
     return {"options": [{"title": str(o["title"])[:60], "teaser": str(o.get("teaser") or "")[:120], "idea": str(o["idea"])[:300]}
                         for o in (opts or []) if isinstance(o, dict) and o.get("title") and o.get("idea")][:3]}
@@ -3697,7 +3893,8 @@ def main():
         print("Saved to .env (keep it out of git).")
 
     url = f"http://localhost:{server.server_address[1]}"
-    print(f"wonderflow → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}   "
+    spare = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
+    print(f"wonderflow → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}{f' (spare: {spare})' if spare else ''}   "
           f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   mic: {'Gradium' if KEYS['stt'] else 'browser'}   facts: {'Tavily' if KEYS['tavily'] else 'model only'}   Ctrl+C to stop")
     if (WEB_DIST / "index.html").is_file():
         print(f"UI: React app from web/dist (classic page: {url}/classic)")

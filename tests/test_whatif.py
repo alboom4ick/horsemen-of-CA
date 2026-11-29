@@ -26,6 +26,11 @@ def sent(g, i):   # the text of the i-th Gemini call
     return str(g.call_args_list[i])
 
 
+def repair(g, i):   # the (previous answer, what was wrong) the i-th Gemini call sent back, or None
+    c = g.call_args_list[i]
+    return c.kwargs.get("repair", c.args[4] if len(c.args) > 4 else None)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         deepzoom.KEYS["gemini"] = "test"
@@ -93,8 +98,11 @@ class Unlocked(Base):
         bad = {"say": "Gravity now follows fabs.", "params": {"g": 3}, "patch": {"equations": {"omega": "fabs(theta)"}}}
         r, g = self.whatif(bad, bad)
         self.assertEqual(g.call_count, 2)
-        self.assertIn("Your previous answer was rejected", sent(g, 1))
-        self.assertIn("fabs", sent(g, 1))   # the validator's error goes back to Gemini
+        prev, fix = repair(g, 1)   # Gemini sees its own answer as its earlier turn, plus the validator's error
+        self.assertEqual(prev, bad)
+        self.assertIn("Your answer was rejected", fix)
+        self.assertIn("fabs", fix)
+        self.assertIsNone(repair(g, 0))
         self.assertFalse(r["applied"])
         self.assertTrue(r["say"].startswith("I couldn't build that change into the model (unknown function 'fabs'"), r["say"])
         self.assertTrue(r["say"].endswith("I only changed the slider values."), r["say"])
@@ -270,8 +278,10 @@ class Simulate(Base):
         bad["bindings"].append({"part": "wheel", "attr": "rotate", "expr": "theta"})
         out, g = self.simulate(bad, PENDULUM)
         self.assertEqual(g.call_count, 2)
-        self.assertIn("Your previous SimSpec was rejected", sent(g, 1))
-        self.assertIn("wheel", sent(g, 1))
+        prev, fix = repair(g, 1)
+        self.assertEqual(prev, bad)   # the whole previous answer, not a truncated copy
+        self.assertIn("Your SimSpec was rejected", fix)
+        self.assertIn("wheel", fix)
         self.assertEqual(len(out["bindings"]), 2)
 
     def test_two_rejections_fall_back_to_the_valid_core(self):

@@ -62,3 +62,20 @@ class Validate(unittest.TestCase):
         V = Draft202012Validator(json.loads(Path("docs/explainer-spec/explainer-spec.schema.json").read_text()))
         for n in ("pendulum", "cellular-respiration", "cellular-respiration-basic", "photosynthesis"):
             self.assertEqual(list(V.iter_errors(load(n))), [])
+
+class WrongTypes(unittest.TestCase):
+    def check(self, s):
+        with self.assertRaises(SpecError): validate_explainer(s)
+    def test_wrong_types_raise_spec_error(self):
+        def r(): return load("cellular-respiration")
+        for key in ("where",):
+            s = r(); s["processes"][0][key] = ["x"]; self.check(s)
+        s = r(); s["processes"][0]["reactants"][0]["species"] = ["glucose"]; self.check(s)
+        s = r(); s["controls"][0]["quantity"] = ["oxygen_on"]; self.check(s)
+        s = r(); s["narration"][0]["at"] = ["start"]; self.check(s)
+        for bad in ("2", None):
+            s = r(); s["processes"][0]["reactants"][0]["n"] = bad; self.check(s)
+        s = load("pendulum")
+        s["processes"].append({"id": 5, "label": "Gate", "type": "transition", "of": "bob", "states": ["a", "b"],
+                               "initial": "a", "transitions": [{"from": "a", "to": "b"}]})
+        self.check(s)

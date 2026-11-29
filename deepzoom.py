@@ -10,8 +10,9 @@ integrates it (RK4) and moves the parts. Grab parts with the mouse, tune sliders
 "experiment: <idea>" lets Gemini design a whole new experiment from scratch.
 
 Run:  python3 deepzoom.py        then open the printed http://localhost:... address
-Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY, GRADIUM_API_KEY (optional) — from the environment,
-       from a .env file next to this script, or asked in the terminal.
+Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY — from the environment, from a .env file next to this script,
+       or asked in the terminal. Narration uses the browser's built-in voice; set DEEPZOOM_VOICE=gradium
+       (plus GRADIUM_API_KEY) to use Gradium instead.
 Optional: GEMINI_MODEL (default gemini-4-neon), GRADIUM_VOICE_ID, PORT (default 8020).
 """
 import base64
@@ -2936,6 +2937,11 @@ def load_dotenv():
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def use_gradium():
+    """Narration uses the browser's built-in voice unless DEEPZOOM_VOICE=gradium."""
+    return os.environ.get("DEEPZOOM_VOICE", "browser").strip().lower() == "gradium"
+
+
 def main():
     load_dotenv()
     CACHE.mkdir(exist_ok=True)
@@ -2950,8 +2956,12 @@ def main():
         raise SystemExit("No free port found.")
 
     asked = {}
-    for name, env, optional in (("espresso", "ESPRESSO_API_KEY", False), ("gemini", "GEMINI_API_KEY", False),
-                                 ("gradium", "GRADIUM_API_KEY", True)):
+    needed = [("espresso", "ESPRESSO_API_KEY", False), ("gemini", "GEMINI_API_KEY", False)]
+    if use_gradium():
+        needed.append(("gradium", "GRADIUM_API_KEY", True))
+    else:
+        KEYS["gradium"] = ""   # browser voice: Gradium is never called, even if a key is set
+    for name, env, optional in needed:
         KEYS[name] = os.environ.get(env, "").strip()
         if not KEYS[name]:
             label = f"{name.capitalize()} API key" + (" (Enter to skip → browser voice)" if optional else "")

@@ -313,6 +313,8 @@ def _check_controls_presets(c):
     for i, pr in enumerate(_dicts(s.get("presets"))):
         for k, v in _dict(pr.get("set")).items():
             c.ref(f"presets[{i}].set.{k}", k, c.quantities, "quantity")
+            if k in c.quantities and c.quantities[k].get("role") not in ("param", "bool", "enum"):
+                c.err(f"presets[{i}].set.{k}: '{k}' is a {c.quantities[k].get('role')} quantity; presets may only set param, bool or enum")
 
 
 def _check_views(c):
@@ -439,14 +441,25 @@ def _sort_derived(derived):
     return out
 
 
+PARTICLE_COLORS = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5", "#B5432F", "#2F8F8B"]
+
+
+def _particles(spec):
+    objs = {o["id"]: o for o in _dicts(spec.get("objects")) if isinstance(o.get("id"), str)}
+    out = []
+    for i, p in enumerate(_dicts(_dict(spec.get("views")).get("particles"))):
+        out.append({"part": _dict(objs.get(p.get("in"))).get("part"), "count_from": p["count_from"],
+                    "color": PARTICLE_COLORS[i % len(PARTICLE_COLORS)], "motion": p.get("motion", "random_walk"),
+                    "max": p.get("max_drawn", 30)})
+    return out
+
+
 def _presets(spec, params):
     scale = {p["id"]: p for p in params}
     out = []
     for pr in _dicts(spec.get("presets")):
         vals = {}
         for k, v in _dict(pr.get("set")).items():
-            if k not in scale:
-                continue
             p = scale[k]
             if "options" in p and str(v) in p["options"]:
                 v = p["options"].index(str(v))
@@ -492,6 +505,7 @@ def compile_to_simspec(spec):
     for k in _PASSTHROUGH_VIEWS:
         if k in views:
             sim[k] = copy.deepcopy(views[k])
+    sim["particles"] = _particles(spec)
     for k in ("challenge", "what_if"):
         if k in spec:
             sim[k] = copy.deepcopy(spec[k])

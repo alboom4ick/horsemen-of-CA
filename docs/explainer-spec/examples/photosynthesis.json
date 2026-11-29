@@ -1,14 +1,29 @@
 {
   "spec_version": "1.0",
-  "meta": {"topic": "How plants make sugar from light", "title": "Photosynthesis", "domain": "biology", "level": "school", "language": "en"},
+  "meta": {
+    "topic": "How plants make sugar from light",
+    "title": "Photosynthesis",
+    "domain": "biology",
+    "level": "school",
+    "language": "en",
+    "depth": "moderate"
+  },
   "learning_goals": [
     "Light energy is stored as chemical energy in glucose",
-    "The oxygen released comes from water, not from CO2",
-    "The light reactions feed the Calvin cycle with energy carriers"
+    "The oxygen released comes from water, not from CO2"
   ],
   "scope": {
-    "includes": ["light-dependent reactions (thylakoid)", "Calvin cycle (stroma)", "effect of light and CO2 on the rate"],
-    "excludes": ["photosystem I/II details", "RuBisCO mechanism", "C4 and CAM plants", "photorespiration"],
+    "includes": [
+      "light-dependent reactions (thylakoid)",
+      "Calvin cycle (stroma)",
+      "effect of light and CO2 on the rate"
+    ],
+    "excludes": [
+      "photosystem I/II details",
+      "RuBisCO mechanism",
+      "C4 and CAM plants",
+      "photorespiration"
+    ],
     "simplifications": [
       "ATP and NADPH are shown together as energy carriers",
       "Textbook form 6 CO2 + 12 H2O -> C6H12O6 + 6 O2 + 6 H2O, so the oxygen can be traced back to water",
@@ -16,65 +31,291 @@
     ]
   },
   "objects": [
-    {"id": "chloroplast", "label": "Chloroplast", "kind": "organelle"},
-    {"id": "thylakoid", "label": "Thylakoid", "kind": "membrane", "inside": "chloroplast"},
-    {"id": "stroma", "label": "Stroma", "kind": "compartment", "inside": "chloroplast"},
-    {"id": "sun", "label": "Light", "kind": "source"},
-    {"id": "h2o", "label": "Water", "kind": "molecule", "formula": "H2O"},
-    {"id": "co2", "label": "Carbon dioxide", "kind": "molecule", "formula": "CO2"},
-    {"id": "o2", "label": "Oxygen", "kind": "molecule", "formula": "O2"},
-    {"id": "glucose", "label": "Glucose", "kind": "molecule", "formula": "C6H12O6"},
-    {"id": "carriers", "label": "Energy carriers (ATP, NADPH)", "kind": "molecule"}
+    {
+      "id": "chloroplast",
+      "label": "Chloroplast",
+      "kind": "organelle"
+    },
+    {
+      "id": "thylakoid",
+      "label": "Thylakoid",
+      "kind": "membrane",
+      "inside": "chloroplast"
+    },
+    {
+      "id": "stroma",
+      "label": "Stroma",
+      "kind": "compartment",
+      "inside": "chloroplast"
+    },
+    {
+      "id": "sun",
+      "label": "Light",
+      "kind": "source"
+    },
+    {
+      "id": "h2o",
+      "label": "Water",
+      "kind": "molecule",
+      "formula": "H2O"
+    },
+    {
+      "id": "co2",
+      "label": "Carbon dioxide",
+      "kind": "molecule",
+      "formula": "CO2"
+    },
+    {
+      "id": "o2",
+      "label": "Oxygen",
+      "kind": "molecule",
+      "formula": "O2"
+    },
+    {
+      "id": "glucose",
+      "label": "Glucose",
+      "kind": "molecule",
+      "formula": "C6H12O6"
+    },
+    {
+      "id": "carriers",
+      "label": "Energy carriers (ATP, NADPH)",
+      "kind": "molecule"
+    }
   ],
   "quantities": [
-    {"id": "light", "label": "Light intensity", "unit": "%", "role": "param", "value": 60, "min": 0, "max": 100},
-    {"id": "co2_ppm", "label": "CO2 in the air", "unit": "ppm", "role": "param", "value": 420, "min": 100, "max": 1200},
-    {"id": "n_h2o", "label": "Water", "unit": "molecules", "role": "count", "of": "h2o", "init": 60},
-    {"id": "n_co2", "label": "Carbon dioxide", "unit": "molecules", "role": "count", "of": "co2", "init": 30},
-    {"id": "n_o2", "label": "Oxygen released", "unit": "molecules", "role": "count", "of": "o2", "init": 0},
-    {"id": "n_glucose", "label": "Glucose made", "unit": "molecules", "role": "count", "of": "glucose", "init": 0},
-    {"id": "n_carriers", "label": "Charged carriers", "unit": "molecules", "role": "count", "of": "carriers", "init": 0},
-    {"id": "o2_rate", "label": "Oxygen per second", "unit": "molecules/s", "role": "derived", "expr": "0.05*light"}
+    {
+      "id": "light",
+      "label": "Light intensity",
+      "unit": "%",
+      "role": "param",
+      "value": 60,
+      "min": 0,
+      "max": 100
+    },
+    {
+      "id": "co2_ppm",
+      "label": "CO2 in the air",
+      "unit": "ppm",
+      "role": "param",
+      "value": 420,
+      "min": 100,
+      "max": 1200
+    },
+    {
+      "id": "n_h2o",
+      "label": "Water",
+      "unit": "molecules",
+      "role": "count",
+      "of": "h2o",
+      "init": 60
+    },
+    {
+      "id": "n_co2",
+      "label": "Carbon dioxide",
+      "unit": "molecules",
+      "role": "count",
+      "of": "co2",
+      "init": 30
+    },
+    {
+      "id": "n_o2",
+      "label": "Oxygen released",
+      "unit": "molecules",
+      "role": "count",
+      "of": "o2",
+      "init": 0
+    },
+    {
+      "id": "n_glucose",
+      "label": "Glucose made",
+      "unit": "molecules",
+      "role": "count",
+      "of": "glucose",
+      "init": 0
+    },
+    {
+      "id": "n_carriers",
+      "label": "Charged carriers",
+      "unit": "molecules",
+      "role": "count",
+      "of": "carriers",
+      "init": 0
+    },
+    {
+      "id": "o2_rate",
+      "label": "Oxygen per second",
+      "unit": "molecules/s",
+      "role": "derived",
+      "expr": "0.05*light"
+    }
   ],
   "processes": [
-    {"id": "light_reactions", "label": "Light reactions (thylakoid)", "type": "reaction", "where": "thylakoid",
-     "reactants": [{"species": "h2o", "n": 12}],
-     "products": [{"species": "o2", "n": 6}, {"species": "carriers", "n": 1}],
-     "energy": "light splits water and charges the energy carriers",
-     "rate": "0.01*light",
-     "balance_check": ["O"]},
-    {"id": "calvin", "label": "Calvin cycle (stroma)", "type": "reaction", "where": "stroma",
-     "reactants": [{"species": "co2", "n": 6}, {"species": "carriers", "n": 1}],
-     "products": [{"species": "glucose", "n": 1}, {"species": "h2o", "n": 6}],
-     "energy": "energy carriers power building glucose from CO2",
-     "rate": "0.6*co2_ppm/(co2_ppm + 300)",
-     "balance_check": ["C", "O"]},
-    {"id": "stages", "label": "Two stages", "type": "sequence", "steps": ["light_reactions", "calvin"], "advance": "auto"}
+    {
+      "id": "light_reactions",
+      "label": "Light reactions (thylakoid)",
+      "type": "reaction",
+      "where": "thylakoid",
+      "reactants": [
+        {
+          "species": "h2o",
+          "n": 12
+        }
+      ],
+      "products": [
+        {
+          "species": "o2",
+          "n": 6
+        },
+        {
+          "species": "carriers",
+          "n": 1
+        }
+      ],
+      "energy": "light splits water and charges the energy carriers",
+      "rate": "0.01*light",
+      "balance_check": [
+        "O"
+      ]
+    },
+    {
+      "id": "calvin",
+      "label": "Calvin cycle (stroma)",
+      "type": "reaction",
+      "where": "stroma",
+      "reactants": [
+        {
+          "species": "co2",
+          "n": 6
+        },
+        {
+          "species": "carriers",
+          "n": 1
+        }
+      ],
+      "products": [
+        {
+          "species": "glucose",
+          "n": 1
+        },
+        {
+          "species": "h2o",
+          "n": 6
+        }
+      ],
+      "energy": "energy carriers power building glucose from CO2",
+      "rate": "0.6*co2_ppm/(co2_ppm + 300)",
+      "balance_check": [
+        "C",
+        "O"
+      ]
+    },
+    {
+      "id": "stages",
+      "label": "Two stages",
+      "type": "sequence",
+      "steps": [
+        "light_reactions",
+        "calvin"
+      ],
+      "advance": "auto"
+    }
   ],
   "controls": [
-    {"quantity": "light", "widget": "slider"},
-    {"quantity": "co2_ppm", "widget": "slider"}
+    {
+      "quantity": "light",
+      "widget": "slider"
+    },
+    {
+      "quantity": "co2_ppm",
+      "widget": "slider"
+    }
   ],
   "presets": [
-    {"id": "night", "label": "Night", "set": {"light": 0}},
-    {"id": "greenhouse", "label": "Greenhouse with extra CO2", "set": {"light": 80, "co2_ppm": 1000}}
+    {
+      "id": "night",
+      "label": "Night",
+      "set": {
+        "light": 0
+      }
+    },
+    {
+      "id": "greenhouse",
+      "label": "Greenhouse with extra CO2",
+      "set": {
+        "light": 80,
+        "co2_ppm": 1000
+      }
+    }
   ],
-  "clock": {"unit": "s", "time_scale": 1},
+  "clock": {
+    "unit": "s",
+    "time_scale": 1
+  },
   "views": {
     "particles": [
-      {"of": "h2o", "count_from": "n_h2o", "in": "stroma", "motion": "random_walk", "max_drawn": 40},
-      {"of": "co2", "count_from": "n_co2", "in": "stroma", "motion": "random_walk"},
-      {"of": "o2", "count_from": "n_o2", "in": "chloroplast", "motion": "drift"},
-      {"of": "glucose", "count_from": "n_glucose", "in": "stroma", "motion": "still"}
+      {
+        "of": "h2o",
+        "count_from": "n_h2o",
+        "in": "stroma",
+        "motion": "random_walk",
+        "max_drawn": 40
+      },
+      {
+        "of": "co2",
+        "count_from": "n_co2",
+        "in": "stroma",
+        "motion": "random_walk"
+      },
+      {
+        "of": "o2",
+        "count_from": "n_o2",
+        "in": "chloroplast",
+        "motion": "drift"
+      },
+      {
+        "of": "glucose",
+        "count_from": "n_glucose",
+        "in": "stroma",
+        "motion": "still"
+      }
     ],
-    "readouts": ["n_glucose", "n_o2", "o2_rate"],
-    "plots": [{"title": "Glucose and oxygen over time", "series": ["n_glucose", "n_o2"]}]
+    "readouts": [
+      "n_glucose",
+      "n_o2",
+      "o2_rate"
+    ],
+    "plots": [
+      {
+        "title": "Glucose and oxygen over time",
+        "series": [
+          "n_glucose",
+          "n_o2"
+        ]
+      }
+    ]
   },
   "narration": [
-    {"at": "start", "say": "A leaf is a sugar factory powered by light. Watch where every atom goes."},
-    {"at": "light_reactions", "say": "Light splits water. The oxygen you breathe is released right here."},
-    {"at": "calvin", "say": "In the stroma, carbon dioxide is built into glucose, using the charged carriers."}
+    {
+      "at": "start",
+      "say": "A leaf is a sugar factory powered by light. Watch where every atom goes."
+    },
+    {
+      "at": "light_reactions",
+      "say": "Light splits water. The oxygen you breathe is released right here."
+    },
+    {
+      "at": "calvin",
+      "say": "In the stroma, carbon dioxide is built into glucose, using the charged carriers."
+    }
   ],
-  "challenge": {"goal": "Make 2 glucose molecules as fast as you can", "check": "n_glucose >= 2"},
-  "what_if": ["What happens at night?", "What if we add more CO2?", "Where does the oxygen come from?"]
+  "challenge": {
+    "goal": "Make 2 glucose molecules as fast as you can",
+    "check": "n_glucose >= 2"
+  },
+  "what_if": [
+    "What happens at night?",
+    "What if we add more CO2?",
+    "Where does the oxygen come from?"
+  ]
 }

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Every Deep Zoom LIVE explainer (physics, chemistry, biology) is proposed by Gemini as an `ExplainerSpec` skeleton, approved/edited by the learner, compiled by Gemini only inside the approved ids, validated, compiled by the server into the existing `SimSpec`, and run by the existing browser engine with particles, stages and new widgets.
+**Goal:** Every Deep Zoom LIVE explainer (physics, chemistry, biology), at the depth the learner chose (basic / moderate / deep), is proposed by Gemini as an `ExplainerSpec` skeleton, approved/edited by the learner, compiled by Gemini only inside the approved ids, validated, compiled by the server into the existing `SimSpec`, and run by the existing browser engine with particles, stages and new widgets.
 
 **Architecture:** A new stdlib-only Python module `explainer.py` validates ExplainerSpecs and compiles them to `SimSpec` (reactions, transport, agents, stages and state machines become ODEs on counts plus events), so the existing RK4 engine in `web/src/live/` runs every explainer unchanged. Two new endpoints (`/api/explainer/propose`, `/api/explainer/compile`) wrap Gemini with role/context/task prompts and one repair retry. The web app gains a proposal card in the chat, a particle renderer, and toggle/select/stepper/preset controls.
 
@@ -14,9 +14,15 @@
 
 - Server stays **Python 3 standard library only** ("Needs only Python 3 (no packages)", README). `jsonschema` may be used **only in tests**, skipped when missing.
 - Expressions use exactly the `EXPR_HELP` grammar in `deepzoom.py`; nothing is ever evaluated with `eval`/`new Function`.
-- `spec_version` is `"1.0"`. Size limits: objects ≤ 12, quantities ≤ 16, processes ≤ 6, controls ≤ 5, presets ≤ 6, plots ≤ 2.
+- `spec_version` is `"1.0"`. `meta.depth` ∈ `basic | moderate | deep`, default `moderate`. Size limits by depth (`LIMITS_BY_DEPTH` in `explainer.py`):
+
+  | depth | objects | processes | controls | quantities | presets | plots | readouts | narration items / chars | learning_goals | picture labels | level narration words |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | basic | 6 | 2 | 2 | 8 | 2 | 0 | 2 | 3 / 160 | 1 | 3–4 | 30–50 |
+  | moderate | 9 | 4 | 4 | 12 | 4 | 1 | 4 | 5 / 220 | 2 | 4–6 | 45–80 |
+  | deep | 12 | 6 | 5 | 16 | 6 | 2 | 6 | 8 / 300 | 3 | 5–8 | 70–110 |
 - Ids match `^[a-z][a-z0-9_]{0,19}$` (max 20 chars, so generated ids like `st_<id>` fit `IDENT` = 24 chars in `deepzoom.py`).
-- Generated ExplainerSpecs may not add object, process or control ids that are not in the approved skeleton.
+- Generated ExplainerSpecs may not add object, process or control ids that are not in the approved skeleton, nor change its `meta.depth`.
 - `scope.excludes` terms may not appear in labels, narration or process names (case-insensitive substring).
 - Default model `gemini-4-neon`; LIVE calls pass `LIVE_THINKING`.
 - Bump `SIM_VERSION` in `deepzoom.py` from 9 to 10 (cached SimSpecs change shape).
@@ -26,16 +32,17 @@
 
 1. **A count runs out mid-reaction** (glucose reaches 0): counts must never go negative and the reaction must fade to a stop. Pinned in Task 4 (`test_counts_never_negative`).
 2. **Gemini returns ids with capitals, spaces, duplicates or over 20 chars**: the validator must reject them with one readable message each, not crash. Pinned in Task 2 (`test_bad_ids_rejected`).
-3. **The learner removes every process or object in the proposal card**: the Build button is disabled and the server answers 400, never a half-built sim. Pinned in Task 5 (`test_compile_rejects_empty_skeleton`) and Task 8.
-4. **Derived quantities in the wrong order or circular** (`a = b*2`, `b = a+1`): rejected by the validator; correct order is produced by the compiler. Pinned in Task 2 (`test_derived_cycle_rejected`) and Task 3 (`test_derived_topological_order`).
-5. **Old sessions** (nodes saved in IndexedDB with a plain `sim` and no `explainer`): LIVE must start straight away as before, no proposal. Pinned in Task 8 (manual check step).
+3. **A spec over its depth's limits** (a 'basic' answer with 4 processes): rejected with the limit named, then repaired once — never silently trimmed. Pinned in Task 2 (`test_depth_limits`).
+4. **The learner removes every process or object in the proposal card**: the Build button is disabled and the server answers 400, never a half-built sim. Pinned in Task 5 (`test_compile_rejects_empty_skeleton`) and Task 9.
+5. **Derived quantities in the wrong order or circular** (`a = b*2`, `b = a+1`): rejected by the validator; correct order is produced by the compiler. Pinned in Task 2 (`test_derived_cycle_rejected`) and Task 3 (`test_derived_topological_order`).
+6. **Old sessions** (nodes saved in IndexedDB with a plain `sim` and no `explainer`, no depth): LIVE must start straight away as before, no proposal; levels default to moderate. Pinned in Task 9 (manual check step).
 
 ## File Structure
 
 | File | Responsibility |
 |---|---|
 | `exprcheck.py` (new) | Expression grammar shared by `deepzoom.py` and `explainer.py`: `FUNCS`, `RESERVED`, `TOKEN`, `IDENT`, `check_expr` (moved out of `deepzoom.py`, unchanged) |
-| `explainer.py` (new) | `SpecError`, `LIMITS`, `atom_counts`, `validate_skeleton`, `validate_explainer`, `check_lock`, `compile_to_simspec`, prompts `SYSTEM_PROPOSE`, `SYSTEM_COMPILE`, `envelope` |
+| `explainer.py` (new) | `SpecError`, `LIMITS_BY_DEPTH`, `atom_counts`, `validate_skeleton`, `validate_explainer`, `check_lock`, `compile_to_simspec`, prompts `SYSTEM_PROPOSE`, `SYSTEM_COMPILE`, `envelope` |
 | `deepzoom.py` | imports from `exprcheck`/`explainer`; `validate_spec` keeps the new SimSpec keys; new handlers `api_explainer_propose`, `api_explainer_compile`; `api_whatif` lock |
 | `docs/explainer-spec/explainer-spec.schema.json`, `examples/*.json` | schema/example fixes listed in Task 2 |
 | `tests/test_exprcheck.py`, `tests/test_explainer_validate.py`, `tests/test_explainer_compile.py`, `tests/test_explainer_api.py` | Python tests |
@@ -96,17 +103,16 @@ if __name__ == "__main__":
 - Consumes: `exprcheck.check_expr`, `exprcheck.names_in`.
 - Produces:
   - `class SpecError(ValueError)` with attribute `errors: list[str]`; `str(e)` = `"; ".join(errors)`.
-  - `LIMITS = {"objects": 12, "quantities": 16, "processes": 6, "controls": 5, "presets": 6, "plots": 2}`
+  - `LIMITS_BY_DEPTH: dict[str, dict[str, int]]` with keys `objects, processes, controls, quantities, presets, plots, readouts, narration, narration_chars, learning_goals` and the values of the Global Constraints table
+  - `DEPTHS = ("basic", "moderate", "deep")`
   - `atom_counts(formula: str) -> dict[str, int]` (`"C6H12O6"` → `{"C": 6, "H": 12, "O": 6}`)
   - `validate_explainer(spec: dict, part_keys: list[str] | None = None) -> dict` — returns a deep copy; raises `SpecError` with **all** errors found. `part_keys=None` skips SVG part checks.
 
-**Schema/example changes (do these first, in this task):**
-- `$defs.id.pattern` → `^[a-z][a-z0-9_]{0,19}$`.
-- Quantity gets optional `"in": {"$ref": "#/$defs/id"}` (compartment the count lives in, used by `transport`).
+**Schema/example changes:** already done in the repo — `meta.depth` (required), id pattern `^[a-z][a-z0-9_]{0,19}$`, quantity `in`, `depth` in every example, new `examples/cellular-respiration-basic.json`. Still to do in this task:
 - Respiration `challenge.check` → `"!oxygen_on && abs(n_atp - 2) < 0.1"` (counts approach values smoothly, so exact `==` never fires).
 
 **Rules `validate_explainer` enforces** (each a separate error string naming the offending path, e.g. `"processes[2].where: 'matrix' is not a declared object"`):
-1. Required keys and `spec_version == "1.0"`; limits from `LIMITS`; ids match the pattern and are unique across objects, quantities and processes.
+1. Required keys and `spec_version == "1.0"`; `meta.depth` ∈ `DEPTHS`; every limit of `LIMITS_BY_DEPTH[depth]` (error text: `"processes: 5 > 4 allowed at depth 'moderate'"`); ids match the pattern and are unique across objects, quantities and processes.
 2. References: `objects[].inside`, `quantities[].of/in`, process `where/via/from/to/species/of/count`, reaction species, sequence `steps` (must be process ids), controls, presets keys, `views.readouts/plots/particles` (`of` object, `count_from` quantity, `in` object), `views.bindings[].part` and `objects[].part` ∈ `part_keys` when given.
 3. Expressions (`expr`, `rate`, `when`, `equations`, `set`, `sets`, `challenge.check`) pass `check_expr` against all quantity ids; `equations` keys are `state` quantities; `set` keys are state/count quantities; `law.sets` keys are `derived` quantities.
 4. Derived quantities (including `law.sets` targets) form no cycle (`a` uses `b`, `b` uses `a`).
@@ -131,8 +137,13 @@ def load(name): return json.loads((EX / f"{name}.json").read_text())
 
 class Validate(unittest.TestCase):
     def test_examples_valid(self):
-        for n in ("pendulum", "cellular-respiration", "photosynthesis"):
+        for n in ("pendulum", "cellular-respiration", "cellular-respiration-basic", "photosynthesis"):
             validate_explainer(load(n))
+    def test_depth_limits(self):
+        s = load("cellular-respiration"); s["meta"]["depth"] = "moderate"
+        with self.assertRaisesRegex(SpecError, "processes: 5 > 4 allowed at depth 'moderate'"): validate_explainer(s)
+        s = load("pendulum"); s["meta"]["depth"] = "basic"
+        with self.assertRaisesRegex(SpecError, "plots"): validate_explainer(s)
     def test_atom_counts(self):
         self.assertEqual(atom_counts("C6H12O6"), {"C": 6, "H": 12, "O": 6})
     def test_unbalanced_reaction(self):
@@ -164,7 +175,7 @@ class Validate(unittest.TestCase):
         try: from jsonschema import Draft202012Validator
         except ImportError: self.skipTest("jsonschema not installed")
         V = Draft202012Validator(json.loads(Path("docs/explainer-spec/explainer-spec.schema.json").read_text()))
-        for n in ("pendulum", "cellular-respiration", "photosynthesis"):
+        for n in ("pendulum", "cellular-respiration", "cellular-respiration-basic", "photosynthesis"):
             self.assertEqual(list(V.iter_errors(load(n))), [])
 ```
 
@@ -183,7 +194,7 @@ class Validate(unittest.TestCase):
 
 **Interfaces:**
 - Consumes: `validate_explainer`.
-- Produces: `compile_to_simspec(spec: dict) -> dict` returning a SimSpec that `deepzoom.validate_spec(sim, part_keys, strict=True)` accepts. New SimSpec keys (TypeScript names in Task 6):
+- Produces: `compile_to_simspec(spec: dict) -> dict` returning a SimSpec that `deepzoom.validate_spec(sim, part_keys, strict=True)` accepts. New SimSpec keys (TypeScript names in Task 7):
   - `params[].widget: "slider" | "toggle" | "select" | "stepper"`, `params[].options: list[str]` (select/stepper labels)
   - `presets: [{"label": str, "set": {id: number}}]`
   - `particles: [{"part": str | None, "count_from": id, "color": "#hex", "motion": "random_walk" | "drift" | "still", "max": int}]`
@@ -251,7 +262,7 @@ class CompilePhysics(unittest.TestCase):
 
 **Interfaces:**
 - Consumes: `compile_to_simspec` dispatch point `_process_terms` from Task 3.
-- Produces: golden SimSpecs consumed by the web test in Task 6; generated ids `stage`, `st_<pid>`, `tm_<pid>`, `<pid>_<state>`.
+- Produces: golden SimSpecs consumed by the web test in Task 7; generated ids `stage`, `st_<pid>`, `tm_<pid>`, `<pid>_<state>`.
 
 **Compilation rules (exact):**
 - **Availability** of a reaction: `A = min(clamp(n_r1/c1, 0, 1), clamp(n_r2/c2, 0, 1), …)` over reactant count ids `n_ri` and coefficients `ci`; with one reactant, no `min`. **Rate** `R` = the process `rate` (default `"1"`). Each species count `q` gets the term `(prod_coef - react_coef)*(R)*(A)` (omit zero terms).
@@ -315,15 +326,16 @@ class CompileBiology(unittest.TestCase):
 **Interfaces:**
 - Consumes: `validate_explainer`, `compile_to_simspec`, `deepzoom.gemini`, `deepzoom.validate_spec`, `deepzoom.clean_parts`.
 - Produces:
-  - `validate_skeleton(sk: dict) -> dict` — skeleton = `{meta, learning_goals, scope, objects:[{id,label,kind}], processes:[{id,label,type}], controls:[{id,label,widget}]}`; same id/limit rules; ≥ 1 object and ≥ 1 process.
-  - `check_lock(spec: dict, skeleton: dict) -> None` — raises `SpecError` if `spec` has object/process ids not in the skeleton, a process `type` differing from the skeleton, or a `param|bool|enum` quantity whose id is not a skeleton control id. Quantities of other roles may be added.
+  - `validate_skeleton(sk: dict) -> dict` — skeleton = `{meta, learning_goals, scope, objects:[{id,label,kind}], processes:[{id,label,type}], controls:[{id,label,widget}]}`; `meta.depth` required; same id rules and the depth's limits for objects/processes/controls/learning_goals; ≥ 1 object and ≥ 1 process.
+  - `check_lock(spec: dict, skeleton: dict) -> None` — raises `SpecError` if `spec.meta.depth` differs from the skeleton's, if `spec` has object/process ids not in the skeleton, a process `type` differing from the skeleton, or a `param|bool|enum` quantity whose id is not a skeleton control id. Quantities of other roles may be added.
   - `envelope(role: str, context: dict, task: str, output: str, constraints: list[str]) -> str` → text with sections `ROLE:`, `CONTEXT:` (JSON), `TASK:`, `OUTPUT:`, `CONSTRAINTS:` (bullets).
-  - `POST /api/explainer/propose` `{topic, title, narration, brief, parts}` → `{"skeleton": {...}}`
+  - `POST /api/explainer/propose` `{topic, title, narration, brief, parts, depth}` → `{"skeleton": {...}}` (`depth` defaults to `"moderate"`; an unknown value is a 400; the returned skeleton's `meta.depth` is forced to the requested depth)
   - `POST /api/explainer/compile` `{topic, title, narration, skeleton, parts, viewBox, png, key}` → `{"explainer": {...}, "sim": {...}}`; 400 when the skeleton is invalid; 502 with the validator's errors after one failed repair.
   - `POST /api/whatif` accepts `"locked": true`; then a patch adding new `state`/`params` ids is not applied, and the answer has `"needs_approval": ["<id>", …]` and `say` explaining what would be added.
 
 **Prompt content** (`SYSTEM_PROPOSE`, `SYSTEM_COMPILE` in `explainer.py`, both built with `envelope`):
-- Propose — role: "explainer designer for school/university students"; output: the skeleton only, no equations/bindings; constraints: 3–8 objects, 1–4 processes chosen from the 8 types with when-to-use hints from the survey (ODE for motion, reaction for chemistry/biochemistry, transport for membranes, transition for gated/attached states, agents for populations, law for static relations, sequence for staged processes), `scope.excludes` lists 2–5 tempting but off-topic items, `simplifications` states every illustrative number.
+- Both prompts include a `DEPTH` block: the depth's limits from `LIMITS_BY_DEPTH` and its meaning — basic: "one overall idea, everyday words, no formulas on screen"; moderate: "the main stages or mechanism with its key quantities"; deep: "stage-level detail, quantitative readouts, and the limits of the model in simplifications".
+- Propose — role: "explainer designer for school/university students"; output: the skeleton only, no equations/bindings; constraints: object/process/control counts within the depth's limits, processes chosen from the 8 types with when-to-use hints from the survey (ODE for motion, reaction for chemistry/biochemistry, transport for membranes, transition for gated/attached states, agents for populations, law for static relations, sequence for staged processes), `scope.excludes` lists 2–5 tempting but off-topic items, `simplifications` states every illustrative number.
 - Compile — role: "simulation compiler"; context includes the approved skeleton JSON, `PARTS`, `VIEWBOX`, `EXPR_HELP`; task: return a full ExplainerSpec 1.0 that uses **only** skeleton object/process/control ids; constraints: the schema summary (copy the field list from the design doc's "The structure" section), counts per molecule species, formulas for balance, units SI.
 - Repair retry text (both): `"Your previous answer was rejected:\n- <error 1>\n- <error 2>…\nReturn the corrected, complete JSON."`
 
@@ -349,8 +361,19 @@ def fake(*answers):
 class Api(unittest.TestCase):
     def setUp(self): deepzoom.KEYS["gemini"] = "test"
     def test_propose_returns_valid_skeleton(self):
-        with fake(SKEL): r = deepzoom.api_explainer_propose({"topic": "respiration", "parts": []})
+        with fake(SKEL): r = deepzoom.api_explainer_propose({"topic": "respiration", "parts": [], "depth": "deep"})
         self.assertEqual([p["id"] for p in r["skeleton"]["processes"]], ["glycolysis", "krebs", "etc", "no_oxygen", "stages"])
+    def test_propose_rejects_unknown_depth(self):
+        with self.assertRaises(deepzoom.ApiError) as e: deepzoom.api_explainer_propose({"topic": "x", "parts": [], "depth": "extreme"})
+        self.assertEqual(e.exception.status, 400)
+    def test_propose_prompt_carries_depth(self):
+        basic = json.loads((EX / "cellular-respiration-basic.json").read_text())
+        sk = {k: basic[k] for k in ("meta", "learning_goals", "scope")} | {"objects": [{k: o[k] for k in ("id", "label", "kind")} for o in basic["objects"]], "processes": [{k: p[k] for k in ("id", "label", "type")} for p in basic["processes"]], "controls": [{"id": "oxygen_on", "label": "Oxygen", "widget": "toggle"}]}
+        with fake(sk) as g: deepzoom.api_explainer_propose({"topic": "respiration", "parts": [], "depth": "basic"})
+        self.assertIn("one overall idea", str(g.call_args_list[0]))
+    def test_lock_blocks_depth_change(self):
+        s = json.loads(json.dumps(RESP)); s["meta"]["depth"] = "basic"
+        with self.assertRaisesRegex(SpecError, "depth"): check_lock(s, SKEL)
     def test_compile_ok(self):
         with fake(RESP): r = deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "t1", "fresh": True})
         self.assertIn("n_atp", r["sim"]["equations"])
@@ -385,7 +408,38 @@ class Api(unittest.TestCase):
 
 ---
 
-### Task 6: Web types, API client, vitest, engine runs the compiled goldens
+### Task 6: Depth for pictures and level narration
+
+**Files:**
+- Modify: `deepzoom.py` (`SYSTEM_LEVEL`, `api_level`, `api_experiment`)
+- Create: `tests/test_level_depth.py`
+
+**Interfaces:**
+- Consumes: `explainer.LIMITS_BY_DEPTH`, `explainer.DEPTHS`.
+- Produces: `/api/level` and `/api/experiment` accept `depth` (default `"moderate"`, unknown → 400). The user message gets a line `DEPTH: <depth> — label 3–4 parts, narration 30–50 words` (values from the Global Constraints table); `SYSTEM_LEVEL`'s fixed "45-80 words" and "4-7 parts" rules are replaced by "follow DEPTH". `api_level` trims `zoom_targets` to the depth's maximum label count.
+
+- [ ] **Step 1: Write failing tests** in `tests/test_level_depth.py` (fake `gemini` as in Task 5):
+
+```python
+def test_level_prompt_and_trim(self):
+    ans = {"title": "Cell", "narration": "n", "picture_prompt": "p", "picture_kind": "diagram",
+           "zoom_targets": ["a", "b", "c", "d", "e", "f", "g"], "directions": [], "wider": []}
+    with fake(ans) as g: r = deepzoom.api_level({"topic": "cell", "action": {"type": "start", "value": "cell"}, "depth": "basic"})
+    self.assertIn("DEPTH: basic", str(g.call_args_list[0])); self.assertEqual(len(r["zoom_targets"]), 4)
+def test_level_default_depth_is_moderate(self):
+    # same answer, no depth → prompt says moderate, 6 targets kept
+def test_level_rejects_unknown_depth(self):
+    # depth "extreme" → ApiError 400
+```
+
+- [ ] **Step 2: Run** `python3 -m unittest tests.test_level_depth -v` — Expected: FAIL.
+- [ ] **Step 3: Implement** the `depth` parameter in `api_level`/`api_experiment` and the prompt changes.
+- [ ] **Step 4: Run** all Python tests — Expected: pass.
+- [ ] **Step 5: Commit** `git add deepzoom.py tests/test_level_depth.py && git commit -m "Depth (basic/moderate/deep) for picture labels and level narration"`
+
+---
+
+### Task 7: Web types, API client, vitest, engine runs the compiled goldens
 
 **Files:**
 - Modify: `web/package.json` (`npm i -D vitest`; script `"test": "vitest run"`), `web/src/lib/types.ts`, `web/src/lib/api.ts`
@@ -410,6 +464,8 @@ export type ExplainerSpec = ExplainerSkeleton & Record<string, unknown>;
 // api.explainerPropose(b: Record<string, unknown>) => Promise<{skeleton: ExplainerSkeleton}>   POST /api/explainer/propose
 // api.explainerCompile(b: Record<string, unknown>) => Promise<{explainer: ExplainerSpec; sim: SimSpec}>   POST /api/explainer/compile
 // LevelNode gains: skeleton?: ExplainerSkeleton | null; explainer?: ExplainerSpec | null;
+export type Depth = "basic" | "moderate" | "deep";   // ExplainerSkeleton.meta gains depth: Depth
+// api.level / api.experiment bodies gain depth?: Depth; store gains depth: Depth (default "moderate", saved with the session in lib/db.ts)
 ```
 
 - [ ] **Step 1: Write the failing test** `web/src/live/model.test.ts` — loads `../../../tests/fixtures/cellular-respiration.simspec.json`, compiles it with `compileSpec(sim, {list: [], byKey: new Map()} as unknown as PartIndex)`, sets env from params (with `stage = 2`), runs `stepSim(C, env, 0.02, () => {})` for 120 s:
@@ -428,14 +484,14 @@ expect(env.n_atp).toBeGreaterThan(1.9); expect(env.n_atp).toBeLessThan(2.1);
 
 ---
 
-### Task 7: Particles, widgets and presets in LIVE
+### Task 8: Particles, widgets and presets in LIVE
 
 **Files:**
 - Create: `web/src/live/particles.ts`, `web/src/live/particles.test.ts`
 - Modify: `web/src/live/engine.ts` (`loadSpec`, `render`, `clearVisuals`), `web/src/components/LivePanel.tsx`, `web/src/styles/live.css`
 
 **Interfaces:**
-- Consumes: `SimParticles`, `Widget`, `SimSpec.presets` (Task 6); `setParam(id, value)` in `engine.ts`.
+- Consumes: `SimParticles`, `Widget`, `SimSpec.presets` (Task 7); `setParam(id, value)` in `engine.ts`.
 - Produces:
   - `drawnCount(value: number, max: number): number` = `clamp(round(value), 0, max)`
   - `layoutParticles(n: number, box: [number, number, number, number], seed: number): P2[]` — deterministic (seeded PRNG), all points inside `box` inset by 4 % on each side.
@@ -449,37 +505,39 @@ expect(env.n_atp).toBeGreaterThan(1.9); expect(env.n_atp).toBeLessThan(2.1);
 
 ---
 
-### Task 8: Propose → approve → compile flow in the chat
+### Task 9: Propose → approve → compile flow in the chat
 
 **Files:**
 - Create: `web/src/components/ProposalCard.tsx`
-- Modify: `web/src/store/store.ts` (message type `{t: "proposal", nodeId: string, skeleton: ExplainerSkeleton}`), `web/src/components/Chat.tsx` (render it), `web/src/live/liveController.ts`, `web/src/styles/live.css`
+- Modify: `web/src/store/store.ts` (message type `{t: "proposal", nodeId: string, skeleton: ExplainerSkeleton}`; `depth` + `setDepth`), `web/src/components/Chat.tsx` (render it), `web/src/components/TopBar.tsx` and `web/src/components/StartScreen.tsx` (depth switch), `web/src/app/controller.ts` (send `depth` with `api.level`), `web/src/live/liveController.ts` (send `depth` with propose/experiment), `web/src/styles/live.css`
 
 **Interfaces:**
 - Consumes: `api.explainerPropose`, `api.explainerCompile`, `loadSpec`, `patchNode`, `LevelNode.skeleton/explainer`.
 - Produces: `proposeExplainer(): Promise<void>` and `approveProposal(nodeId: string, skeleton: ExplainerSkeleton): Promise<void>` exported from `liveController.ts`; `bringToLife(fresh)` calls `proposeExplainer()` when the node has no `sim` (or `fresh`), and starts LIVE directly when `n.sim` exists (old sessions keep working).
 
+**Depth switch:** a three-way segmented control "Basic · Moderate · Deep research" on the start screen and in the top bar, default Moderate, stored per session. Changing it affects the next level and the next proposal; it never rebuilds the current one.
+
 **Card behaviour:**
-- Shows title, learning goals, and three lists — Objects, Processes (with type tag), Controls — each item with a ✕ button; objects also have "leave out" which moves the label into `scope.excludes`. Excludes and simplifications are listed read-only.
+- Shows the depth as a chip with a "change" menu (picking another depth calls `proposeExplainer()` again at that depth), title, learning goals, and three lists — Objects, Processes (with type tag), Controls — each item with a ✕ button; objects also have "leave out" which moves the label into `scope.excludes`. Excludes and simplifications are listed read-only.
 - "Build it" is disabled when objects or processes are empty; clicking it calls `approveProposal` with the edited skeleton and shows the typing indicator; on success `patchNode(id, {skeleton, explainer, sim})` and LIVE starts as in `bringToLife`; on error the message shows the server's errors.
 - `whatIf` sends `locked: !!n.explainer`; when the answer has `needs_approval`, show `msgNote("This needs new parts of the model: " + ids.join(", ") + ". Rebuild the explainer to add them.")`.
 
 - [ ] **Step 1: Typecheck baseline** `cd web && npm run typecheck` — Expected: clean (proves the starting point).
 - [ ] **Step 2: Implement** the store message, `ProposalCard`, `proposeExplainer`, `approveProposal`, the `bringToLife` branch and the `whatIf` lock.
 - [ ] **Step 3: Run** `npm test && npm run typecheck && npm run build` — Expected: all pass.
-- [ ] **Step 4: Manual check** — start `python3 deepzoom.py` and `cd web && npm run dev`; (a) open an **old** session from History that already had LIVE: ⚡ starts the sim immediately without a card; (b) new topic "cellular respiration" → ⚡ shows the card; remove every process → "Build it" is disabled; restore, remove the "ATP" object → build fails with a readable error naming `atp` (reaction species missing), rebuild with all items → particles appear, the stage stepper advances the stages, toggling Oxygen off ends at ≈ 2 ATP.
+- [ ] **Step 4: Manual check** — start `python3 deepzoom.py` and `cd web && npm run dev`; (a) open an **old** session from History that already had LIVE: ⚡ starts the sim immediately without a card; (b) new topic "cellular respiration" → ⚡ shows the card; remove every process → "Build it" is disabled; restore, remove the "ATP" object → build fails with a readable error naming `atp` (reaction species missing), rebuild with all items → particles appear, the stage stepper advances the stages, toggling Oxygen off ends at ≈ 2 ATP; (c) switch depth to Basic and propose again → the card has ≤ 6 objects and ≤ 2 processes; a new level at Basic shows ≤ 4 labels.
 - [ ] **Step 5: Commit** `git add web/src && git commit -m "LIVE: learner approves the explainer before it is built"`
 
 ---
 
-### Task 9: Live smoke test with gemini-4-neon + docs
+### Task 10: Live smoke test with gemini-4-neon + docs
 
 **Files:**
 - Create: `tests/live_smoke.py` (not part of `discover`: no `test_` prefix)
-- Modify: `README.md` (LIVE section: propose → approve → compile, how to run tests)
+- Modify: `README.md` (LIVE section: depth switch, propose → approve → compile, how to run tests)
 
-- [ ] **Step 1: Write** `tests/live_smoke.py`: loads `.env`, for topics `["cellular respiration", "photosynthesis", "a mass on a spring"]` calls `deepzoom.api_explainer_propose` then `api_explainer_compile` with `parts=[]`, `fresh=True`, prints for each: process types, number of quantities, seconds taken, and whether a repair retry was needed (count `gemini` calls).
-- [ ] **Step 2: Run** `python3 tests/live_smoke.py` — Expected: 3 × "ok", each compile ≤ 2 Gemini calls. If a topic fails twice, paste the validator errors into the prompt constraints (Task 5) and re-run.
+- [ ] **Step 1: Write** `tests/live_smoke.py`: loads `.env`, for topics `["cellular respiration", "photosynthesis", "a mass on a spring"]` × depths `basic, deep` calls `deepzoom.api_explainer_propose` then `api_explainer_compile` with `parts=[]`, `fresh=True`, prints for each: process types, number of quantities, seconds taken, and whether a repair retry was needed (count `gemini` calls).
+- [ ] **Step 2: Run** `python3 tests/live_smoke.py` — Expected: 6 × "ok", each compile ≤ 2 Gemini calls. If a topic fails twice, paste the validator errors into the prompt constraints (Task 5) and re-run.
 - [ ] **Step 3: Update README** (Run section: `python3 -m unittest discover -s tests -t . -v`, `cd web && npm test`; LIVE section: the approval card).
 - [ ] **Step 4: Run** the full suites once more — Expected: all pass.
 - [ ] **Step 5: Commit** `git add tests/live_smoke.py README.md && git commit -m "Explainer live smoke test and docs"`

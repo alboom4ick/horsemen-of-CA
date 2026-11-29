@@ -71,15 +71,34 @@
       ]
     }
   ],
-  "derived": [],
+  "derived": [
+    {
+      "id": "rt_glycolysis",
+      "label": "Glycolysis (cytoplasm): rate",
+      "unit": "",
+      "expr": "((1)*(clamp(n_glucose/1, 0, 1)))*step(stage - 0 + 0.5)"
+    },
+    {
+      "id": "rt_krebs",
+      "label": "Krebs cycle (mitochondrial matrix): rate",
+      "unit": "",
+      "expr": "((oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1))))*step(stage - 1 + 0.5)"
+    },
+    {
+      "id": "rt_etc",
+      "label": "Electron transport chain (inner membrane): rate",
+      "unit": "",
+      "expr": "((oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1))))*step(stage - 2 + 0.5)"
+    }
+  ],
   "equations": {
-    "n_glucose": "-1*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)",
-    "n_pyruvate": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (-2*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5))",
-    "n_o2": "-6*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5)",
-    "n_co2": "6*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)",
-    "n_h2o": "(-6*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (12*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))",
-    "n_atp": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (2*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (26*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))",
-    "n_carriers": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (10*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (-12*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))"
+    "n_glucose": "-rt_glycolysis",
+    "n_pyruvate": "(2*rt_glycolysis) + (-2*rt_krebs)",
+    "n_o2": "-6*rt_etc",
+    "n_co2": "6*rt_krebs",
+    "n_h2o": "(-6*rt_krebs) + (12*rt_etc)",
+    "n_atp": "(2*rt_glycolysis) + (2*rt_krebs) + (26*rt_etc)",
+    "n_carriers": "(2*rt_glycolysis) + (10*rt_krebs) + (-12*rt_etc)"
   },
   "events": [
     {
@@ -106,6 +125,12 @@
     }
   ],
   "presets": [],
+  "readouts": [
+    "n_atp",
+    "n_co2",
+    "n_o2",
+    "n_h2o"
+  ],
   "plots": [
     {
       "title": "ATP made per stage",
@@ -113,12 +138,6 @@
         "n_atp"
       ]
     }
-  ],
-  "readouts": [
-    "n_atp",
-    "n_co2",
-    "n_o2",
-    "n_h2o"
   ],
   "particles": [
     {

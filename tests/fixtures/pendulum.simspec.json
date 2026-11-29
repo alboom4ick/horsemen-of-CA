@@ -112,6 +112,9 @@
       "color": "#D97757"
     }
   ],
+  "readouts": [
+    "period"
+  ],
   "plots": [
     {
       "title": "Angle vs time",
@@ -119,9 +122,6 @@
         "theta"
       ]
     }
-  ],
-  "readouts": [
-    "period"
   ],
   "particles": [],
   "challenge": {

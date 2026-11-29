@@ -66,14 +66,26 @@
       "label": "Two stages",
       "unit": "",
       "expr": "min(floor(t/4), 1)"
+    },
+    {
+      "id": "rt_light_reactions",
+      "label": "Light reactions (thylakoid): rate",
+      "unit": "",
+      "expr": "((0.01*light)*(clamp(n_h2o/12, 0, 1)))*step(stage - 0 + 0.5)"
+    },
+    {
+      "id": "rt_calvin",
+      "label": "Calvin cycle (stroma): rate",
+      "unit": "",
+      "expr": "((0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1))))*step(stage - 1 + 0.5)"
     }
   ],
   "equations": {
-    "n_h2o": "(-12*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)) + (6*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5))",
-    "n_co2": "-6*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5)",
-    "n_o2": "6*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)",
-    "n_glucose": "1*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5)",
-    "n_carriers": "(1*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)) + (-1*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5))"
+    "n_h2o": "(-12*rt_light_reactions) + (6*rt_calvin)",
+    "n_co2": "-6*rt_calvin",
+    "n_o2": "6*rt_light_reactions",
+    "n_glucose": "rt_calvin",
+    "n_carriers": "(rt_light_reactions) + (-rt_calvin)"
   },
   "events": [
     {
@@ -102,6 +114,11 @@
       }
     }
   ],
+  "readouts": [
+    "n_glucose",
+    "n_o2",
+    "o2_rate"
+  ],
   "plots": [
     {
       "title": "Glucose and oxygen over time",
@@ -110,11 +127,6 @@
         "n_o2"
       ]
     }
-  ],
-  "readouts": [
-    "n_glucose",
-    "n_o2",
-    "o2_rate"
   ],
   "particles": [
     {

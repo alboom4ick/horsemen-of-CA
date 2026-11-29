@@ -64,7 +64,7 @@ class _Ctx:
         self.errs.append(msg)
 
     def ref(self, path, value, table, what):
-        if value not in table:
+        if not isinstance(value, str) or value not in table:
             self.err(f"{path}: '{value}' is not a declared {what}")
 
     def expr(self, path, src):
@@ -134,6 +134,10 @@ def _count_for(c, species, where):
     return next((q for q in counts if not q.get("in")), None)
 
 
+def _formula(c, species):
+    return _dict(c.objects.get(species) if isinstance(species, str) else None).get("formula")
+
+
 def _check_reaction(c, path, p):
     where = p.get("where")
     if where is not None:
@@ -142,26 +146,31 @@ def _check_reaction(c, path, p):
     for side, j, t in terms:
         sp = t.get("species")
         tp = f"{path}.{side}[{j}].species"
-        if sp not in c.objects:
+        if not isinstance(sp, str) or sp not in c.objects:
             c.err(f"{tp}: '{sp}' is not a declared object")
         elif _count_for(c, sp, where) is None:
             c.err(f"{tp}: no count quantity with of='{sp}' (in '{where}' or without 'in')")
     if p.get("rate") is not None:
         c.expr(f"{path}.rate", p["rate"])
+    for _, _, t in terms:
+        n = t.get("n")
+        if isinstance(n, bool) or not isinstance(n, (int, float)):
+            c.err(f"{path}: coefficient n {n!r} of '{t.get('species')}' must be a number")
     for el in _list(p.get("balance_check")):
         sums = {}
         for side in ("reactants", "products"):
             total = 0
             for t in _dicts(p.get(side)):
-                f = _dict(c.objects.get(t.get("species"))).get("formula")
-                if f is None:
+                f = _formula(c, t.get("species"))
+                n = t.get("n")
+                if not f or isinstance(n, bool) or not isinstance(n, (int, float)):
                     continue  # energy carriers such as ATP have no formula and carry no checked atoms
-                total += atom_counts(f).get(el, 0) * t.get("n", 0)
+                total += atom_counts(f).get(el, 0) * n
             sums[side] = total
         if sums["reactants"] != sums["products"]:
             c.err(f"{path}: {p.get('id')} does not balance {el}: {sums['reactants']}≠{sums['products']}")
     if p.get("balance_check") and not any(
-            _dict(c.objects.get(t.get("species"))).get("formula") for _, _, t in terms):
+            _formula(c, t.get("species")) for _, _, t in terms):
         c.err(f"{path}.balance_check: no species of '{p.get('id')}' has a formula")
 
 
@@ -180,7 +189,9 @@ def _check_transport(c, path, p):
 
 
 def _check_transition(c, path, p):
-    pid = p.get("id", "")
+    pid = p.get("id")
+    if not isinstance(pid, str):
+        return  # reported by _check_ids
     c.ref(f"{path}.of", p.get("of"), c.objects, "object")
     if len("st_" + pid) > IDENT_MAX:
         c.err(f"{path}: generated id 'st_{pid}' is longer than {IDENT_MAX} characters")
@@ -288,7 +299,7 @@ def _check_controls_presets(c):
     s, controlled = c.spec, set()
     for i, ctl in enumerate(_dicts(s.get("controls"))):
         qid, w = ctl.get("quantity"), ctl.get("widget")
-        q = c.quantities.get(qid)
+        q = c.quantities.get(qid) if isinstance(qid, str) else None
         if q is None:
             c.err(f"controls[{i}].quantity: '{qid}' is not a declared quantity")
             continue
@@ -331,7 +342,7 @@ def _check_narration_challenge(c):
         if p.get("type") == "sequence":
             ok |= {s for s in _list(p.get("steps")) if isinstance(s, str)}
     for i, n in enumerate(_dicts(c.spec.get("narration"))):
-        if n.get("at") not in ok:
+        if not isinstance(n.get("at"), str) or n["at"] not in ok:
             c.err(f"narration[{i}].at: '{n.get('at')}' is not 'start', a sequence step or an event")
     ch = c.spec.get("challenge")
     if isinstance(ch, dict) and "check" in ch:

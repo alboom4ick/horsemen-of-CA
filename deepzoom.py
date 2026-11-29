@@ -519,6 +519,11 @@ def color(v, default):
     return v if isinstance(v, str) and COLOR.match(v) else default
 
 
+# Text caps: an explainer label may be 60 chars and the compiler appends up to 20 (": rate", " time in state");
+# narration may be 300 chars at depth 'deep' (explainer.LIMITS_BY_DEPTH).
+LABEL_CAP, SAY_CAP = explainer.LABEL_MAX + 20, max(L["narration_chars"] for L in explainer.LIMITS_BY_DEPTH.values())
+
+
 def validate_spec(spec, part_keys, strict=True):
     """Returns a cleaned SimSpec. strict=True raises on anything suspicious (so Gemini can be asked to fix it);
     strict=False keeps the valid core and silently drops broken optional items."""
@@ -545,7 +550,7 @@ def validate_spec(spec, part_keys, strict=True):
     out["state"] = []
     for x in items("state", 24):
         i = new_id(x, "state")
-        out["state"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
+        out["state"].append({"id": i, "label": str(x.get("label") or i)[:LABEL_CAP], "unit": str(x.get("unit") or "")[:12],
                              "init": num(x.get("init"), 0.0)})
     if not out["state"]:
         raise ValueError("'state' must list at least one variable")
@@ -558,12 +563,12 @@ def validate_spec(spec, part_keys, strict=True):
             v = lo if lo is not None else (hi if hi is not None else 1.0)
         if lo is None or hi is None or hi <= lo:
             lo, hi = (min(0.0, v * 2), max(v * 2, 1.0)) if v >= 0 else (v * 2, 0.0)
-        out["params"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
+        out["params"].append({"id": i, "label": str(x.get("label") or i)[:LABEL_CAP], "unit": str(x.get("unit") or "")[:12],
                               "min": min(lo, v), "max": max(hi, v), "value": v,
                               "source_query": str(x.get("source_query") or "")[:120]})
         if x.get("widget") in WIDGETS:
             out["params"][-1]["widget"] = x["widget"]
-        opts = [o[:40] for o in (x.get("options") or []) if isinstance(o, str)] if isinstance(x.get("options"), list) else []
+        opts = [o[:LABEL_CAP] for o in (x.get("options") or []) if isinstance(o, str)] if isinstance(x.get("options"), list) else []
         if opts:
             out["params"][-1]["options"] = opts[:8]
 
@@ -575,7 +580,7 @@ def validate_spec(spec, part_keys, strict=True):
         except ValueError as err:
             drop(str(err))
             continue
-        out["derived"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12], "expr": e})
+        out["derived"].append({"id": i, "label": str(x.get("label") or i)[:LABEL_CAP], "unit": str(x.get("unit") or "")[:12], "expr": e})
 
     eqs = spec.get("equations") if isinstance(spec.get("equations"), dict) else {}
     state_ids = [s["id"] for s in out["state"]]
@@ -690,7 +695,7 @@ def validate_spec(spec, part_keys, strict=True):
             sets = {k: v for k, v in sets.items() if k in param_ids and v is not None}
             if not sets:
                 continue
-        out["presets"].append({"label": str(pr.get("label") or "")[:40], "set": sets})
+        out["presets"].append({"label": str(pr.get("label") or "")[:LABEL_CAP], "set": sets})
     out["particles"] = []
     for pt in items("particles", 6):
         part = pt.get("part")
@@ -706,7 +711,7 @@ def validate_spec(spec, part_keys, strict=True):
     for ev in items("events", 24):
         try:
             sets = {k: check_expr(x, names) for k, x in (ev.get("set") or {}).items() if k in state_ids}
-            out["events"].append({"when": check_expr(ev.get("when", ""), names), "say": str(ev.get("say") or "")[:160], "set": sets})
+            out["events"].append({"when": check_expr(ev.get("when", ""), names), "say": str(ev.get("say") or "")[:SAY_CAP], "set": sets})
         except (ValueError, AttributeError) as err:
             drop(str(err))
 
@@ -842,7 +847,8 @@ def api_whatif(req):
         need = sorted(set(added) - old_ids)
         if need:
             names = ", ".join(str(added[i].get("label") or i) for i in need)
-            say = f"{say} This would add {names} ({', '.join(need)}) to the model; approve it to continue."[:700]
+            say = (f"{say} This needs new parts of the model ({names}: {', '.join(need)}). Choose “Rebuild model” and add "
+                   "them when you approve the new plan.")[:700]
             extra = {"needs_approval": need}
     ids = {s["id"] for s in new["state"]}
     state = {k: num(v) for k, v in (res.get("state") or {}).items() if k in ids and num(v) is not None} \
@@ -882,11 +888,13 @@ def api_explainer_compile(req):
         raise ApiError(400, "Bad skeleton: " + "; ".join(e.errors))
     parts = clean_parts(req)
     keys = [p["key"] for p in parts]
-    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), skeleton, keys], sort_keys=True).encode()).hexdigest()[:20]
+    brief = str(req.get("brief") or "")[:2000]
+    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), skeleton, keys, brief], sort_keys=True).encode()).hexdigest()[:20]
     f = CACHE / f"explainer_{ck}.json"
     if f.exists() and not req.get("fresh"):
         return json.loads(f.read_text(encoding="utf-8"))
     user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+            f"EXPERIMENT BRIEF: {brief or '(none)'}\n"
             f"SKELETON:\n{json.dumps(skeleton, ensure_ascii=False)}\nVIEWBOX: {str(req.get('viewBox', ''))[:80]}\n"
             f"PARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
     content = [{"text": user}]

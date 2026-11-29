@@ -12,7 +12,7 @@ integrates it (RK4) and moves the parts. Grab parts with the mouse, tune sliders
 Run:  python3 deepzoom.py        then open the printed http://localhost:... address
 Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY, GRADIUM_API_KEY (optional) — from the environment,
        from a .env file next to this script, or asked in the terminal.
-Optional: GEMINI_MODEL (default gemini-3.8-flash), GRADIUM_VOICE_ID, PORT (default 8020).
+Optional: GEMINI_MODEL (default gemini-4-neon), GRADIUM_VOICE_ID, PORT (default 8020).
 """
 import base64
 import hashlib
@@ -309,7 +309,7 @@ def post(url, body, headers, timeout):
 
 def gemini(system, parts, thinking=None):
     """thinking: None = model default, or "low" for the interactive live path (several times faster)."""
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
     body = {"systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"}}
@@ -976,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, f.read_bytes(), ctype)
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")),
-                                    "model": os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")})
+                                    "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -2949,7 +2949,7 @@ def main():
         print("Saved to .env (keep it out of git).")
 
     url = f"http://localhost:{server.server_address[1]}"
-    print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash')}   "
+    print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}   "
           f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
     if (WEB_DIST / "index.html").is_file():
         print(f"UI: React app from web/dist (classic page: {url}/classic)")

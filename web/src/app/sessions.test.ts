@@ -3,14 +3,14 @@ import type {LevelNode} from "../lib/types";
 import type {SessionData, SessionMeta} from "./sessions";
 
 // IndexedDB, the stage, audio and LIVE are mocked; the store, the guard and sessions.ts itself are real
-const m = vi.hoisted(() => ({db: {put: vi.fn(), get: vi.fn(), remove: vi.fn(), listMeta: vi.fn()}}));
-vi.mock("../lib/api", () => ({abortAll: vi.fn()}));
+const m = vi.hoisted(() => ({db: {put: vi.fn(), get: vi.fn(), remove: vi.fn(), listMeta: vi.fn()}, flow: vi.fn()}));
+vi.mock("../lib/api", () => ({abortAll: vi.fn(), api: {flow: m.flow}}));
 vi.mock("../lib/db", () => ({db: m.db}));
 vi.mock("../engine/narrator", () => ({stopSpeak: vi.fn()}));
 vi.mock("../engine/stage", () => ({clearLayers: vi.fn(), reveal: vi.fn()}));
 vi.mock("../live/liveController", () => ({stopLive: vi.fn()}));
 
-import {beginSession, deleteSession, flushSave, openSession, startAutosave} from "./sessions";
+import {beginSession, deleteSession, flushSave, forkShared, openSession, openShared, startAutosave} from "./sessions";
 import {alive} from "./guard";
 import {msgNote, status, useStore} from "../store/store";
 import {reveal} from "../engine/stage";
@@ -137,5 +137,37 @@ describe("db", () => {
     await expect(db.listMeta()).rejects.toThrow("open failed");   // not cached for the page's life
     expect((await db.listMeta()).map(x => x.id)).toEqual(["b", "a"]);
     expect(opens).toBe(3);   // the closed connection was replaced once
+  });
+});
+
+describe("shared (read-only) wonderflows", () => {
+  const published = () => ({id: "w1", meta: {title: "The eye", subject: "biology"}, flow: saved("pub"), author: {verified: false, institution: null},
+                             created: 1, updated: 2});
+  it("opening one saves the chat on screen first, then is never autosaved into the history", async () => {
+    vi.stubGlobal("history", {pushState: vi.fn()});
+    useStore.setState({messages: [...useStore.getState().messages, {id: 99, t: "note", text: "changed"}]});   // the open chat changed
+    m.flow.mockResolvedValue(published());
+    await openShared("w1");
+    expect(m.db.put).toHaveBeenCalledTimes(1);
+    expect(m.db.put.mock.calls[0][0].id).toBe("old");
+    const s = useStore.getState();
+    expect([s.shared?.state, s.sessionId, s.topic]).toEqual(["ready", null, "the eye"]);
+    m.db.put.mockClear();
+    useStore.setState({messages: [...s.messages, {id: 100, t: "note", text: "x"}], nodes: {...s.nodes}});
+    await flushSave(); await new Promise(r => setTimeout(r, 1000));
+    expect(m.db.put).not.toHaveBeenCalled();
+  });
+  it("forking it makes a new saved chat that remembers where it came from", async () => {
+    vi.stubGlobal("history", {pushState: vi.fn()});
+    m.flow.mockResolvedValue(published());
+    await openShared("w1"); m.db.put.mockClear();
+    await forkShared();
+    const s = useStore.getState();
+    expect(s.shared).toBeNull();
+    expect(s.sessionId).toMatch(/^s/);
+    expect(s.forkedFrom?.id).toBe("w1");
+    expect(m.db.put).toHaveBeenCalledTimes(1);
+    const [data, meta] = m.db.put.mock.calls[0];
+    expect([data.id, data.forkedFrom?.id, meta.forkedFrom?.id]).toEqual([s.sessionId, "w1", "w1"]);
   });
 });

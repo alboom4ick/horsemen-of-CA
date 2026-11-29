@@ -170,6 +170,37 @@ describe("send() routing", () => {
   });
 });
 
+describe("shared (read-only) view", () => {
+  const sharedOn = () => useStore.setState({shared: {id: "w1", state: "ready", title: "Volcano", author: {verified: false, institution: null}}});
+  it("nothing typed is sent and nothing is generated", async () => {
+    onTopic(); sharedOn();
+    try {
+      for (const t of ["why is lava hot?", "experiment: melt rock", "experiments", "bring it to life", "build it", "zoom out", "stop"]) expect(send(t)).toBe(false);
+      clickPart("Magma"); await flush();
+      expect(m.api.level).not.toHaveBeenCalled();
+      expect(m.api.options).not.toHaveBeenCalled();
+      expect(goExperiment).not.toHaveBeenCalled();
+      expect(askExperiments).not.toHaveBeenCalled();
+      expect(bringToLife).not.toHaveBeenCalled();
+      expect(buildPendingPlan).not.toHaveBeenCalled();
+      expect(whatIf).not.toHaveBeenCalled();
+      expect(useStore.getState().messages).toHaveLength(0);
+    } finally { useStore.setState({shared: null}); }
+  });
+  it("a published child level is still reachable; the picture check never runs", async () => {
+    vi.useFakeTimers();
+    try {
+      onTopic([level({children: {"part:magma": "n2"}}), level({id: "n2", parent: "n1", title: "Magma"})]);
+      useStore.setState({cur: "n1"}); sharedOn();
+      clickPart("Magma"); vi.advanceTimersByTime(800);
+      expect(vi.mocked(reveal).mock.calls.map(c => c[0].id)).toEqual(["n2"]);
+      await verify("n2");
+      expect(m.api.verify).not.toHaveBeenCalled();
+      expect(m.api.draw).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); useStore.setState({shared: null}); }
+  });
+});
+
 describe("leaving a chat while its requests run", () => {
   it("a level that arrives after the chat was left writes nothing into the next chat", async () => {
     onTopic([level()]);

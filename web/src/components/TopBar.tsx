@@ -3,20 +3,24 @@ import {navigate, restart, zoomOut} from "../app/controller";
 import {voiceChanged} from "../engine/narrator";
 import {chain, useStore} from "../store/store";
 import {DepthSwitch, depthLabel} from "./DepthSwitch";
+import {EducatorButton} from "./Educator";
 import {Mark} from "./Brand";
 import {Icon} from "./Icon";
+import {PublishButton} from "./PublishDialog";
 
 /** Brand, the path you took (every step clickable), and one settings menu. The picture gets the rest of the screen. */
 export function TopBar() {
   const cur = useStore(s => s.cur);
   const nodes = useStore(s => s.nodes);
+  const shared = useStore(s => !!s.shared);   // a published wonderflow opened by link: read-only
+  const atRoot = !(cur && nodes[cur]?.parent);
   const all = chain(cur ? nodes[cur] ?? null : null);
   // long paths: the start, "…", and the last three steps
   const crumbs = all.length > 5 ? [all[0], null, ...all.slice(-3)] : all;
   return (
     <div className="top">
       <div className="brand"><div className="logo"><Mark /></div>wonderflow</div>
-      {!!cur && <button className="tbtn ic" title="Zoom out (Esc)" aria-label="Zoom out" onClick={zoomOut}><Icon name="zoomOut" /></button>}
+      {!!cur && <button className="tbtn ic" disabled={shared && atRoot} title="Zoom out (Esc)" aria-label="Zoom out" onClick={zoomOut}><Icon name="zoomOut" /></button>}
       <nav className="crumbs" aria-label="Your path">
         {crumbs.map((n, i) => (
           <span key={n ? n.id : "gap"} className="crumb">
@@ -28,13 +32,16 @@ export function TopBar() {
         ))}
       </nav>
       <span className="sp" />
-      <Settings />
-      <button className="tbtn" title="New topic" onClick={restart}><Icon name="plus" /><span>New topic</span></button>
+      {!shared && <EducatorButton />}
+      <a className="tbtn" href="/verified" title="Browse wonderflows by verified educators">✔ <span>Verified</span></a>
+      <PublishButton />
+      <Settings shared={shared} />
+      <button className="tbtn" title={shared ? "Leave the shared wonderflow and start your own" : "New topic"} onClick={restart}><Icon name="plus" /><span>New topic</span></button>
     </div>
   );
 }
 
-function Settings() {
+function Settings({shared}: {shared: boolean}) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const voice = useStore(s => s.voice), depth = useStore(s => s.depth), journeyOpen = useStore(s => s.journeyOpen);
@@ -52,7 +59,7 @@ function Settings() {
       </button>
       {open && (
         <div className="menu" role="dialog" aria-label="Settings">
-          <div className="row col"><span className="lab">Depth</span><DepthSwitch /></div>
+          {!shared && <div className="row col"><span className="lab">Depth</span><DepthSwitch /></div>}
           <label className="row">
             <span className="lab">Narrator voice</span>
             <input type="checkbox" className="sw" checked={voice} onChange={() => { useStore.setState({voice: !voice}); voiceChanged(); }} />

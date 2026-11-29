@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import {welcome, zoomOut} from "./app/controller";
-import {flushSave, loadHistory, startAutosave} from "./app/sessions";
+import {flushSave, loadHistory, openShared, startAutosave} from "./app/sessions";
+import {isVerifiedPath, sharedPath} from "./app/publish";
 import {hasNarration, stepN, toggleN} from "./engine/narrator";
 import {api} from "./lib/api";
 import {LIVE, setPlaying} from "./live/engine";
@@ -8,31 +9,43 @@ import {stopLive} from "./live/liveController";
 import {useStore} from "./store/store";
 import {Chat} from "./components/Chat";
 import {ErrorBoundary} from "./components/ErrorBoundary";
+import {loadEducator, VerifyDialog} from "./components/Educator";
+import {Gallery} from "./components/Gallery";
 import {Intro} from "./components/Intro";
 import {Journey} from "./components/Journey";
 import {Stage} from "./components/Stage";
 import {TopBar} from "./components/TopBar";
+import {PublishDialog} from "./components/PublishDialog";
 
 export function App() {
+  const verified = isVerifiedPath(window.location.pathname);   // /verified: the gallery over the stage
   useEffect(() => {
-    welcome();
+    const shared = sharedPath(window.location.pathname);   // /w/<id>: a published wonderflow, read-only
+    if (shared) openShared(shared); else welcome();
     api.config().then(c => useStore.setState({gradium: c.gradium, stt: !!c.stt, tavily: !!c.tavily, model: c.model})).catch(() => {});
     loadHistory();
+    loadEducator();
     const stop = startAutosave();
     const leave = () => { flushSave(); };
     window.addEventListener("pagehide", leave);
-    return () => { stop(); window.removeEventListener("pagehide", leave); };
+    // after a fork the URL is "/" without a reload; Back/Forward load whatever the URL then says
+    const pop = () => { flushSave().finally(() => window.location.reload()); };
+    window.addEventListener("popstate", pop);
+    return () => { stop(); window.removeEventListener("pagehide", leave); window.removeEventListener("popstate", pop); };
   }, []);
   useShortcuts();
   return (
     <>
-      <section className="stage">
+      <section className="stage" inert={verified}>
         <TopBar />
         <Stage />
         <Journey />
       </section>
-      <ErrorBoundary what="chat"><Chat /></ErrorBoundary>
+      <div style={{display: "contents"}} inert={verified}><ErrorBoundary what="chat"><Chat /></ErrorBoundary></div>
+      <VerifyDialog />
+      <PublishDialog />
       <Toast />
+      {verified && <Gallery />}
       <Intro />
     </>
   );

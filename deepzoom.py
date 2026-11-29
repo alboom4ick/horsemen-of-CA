@@ -18,6 +18,7 @@ Optional: TAVILY_API_KEY (web facts + sources for every level), GEMINI_MODEL (de
 """
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import mimetypes
@@ -33,6 +34,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
+import flows
+import storage
+import verification
 from exprcheck import EXPR_HELP
 
 HERE = Path(__file__).resolve().parent
@@ -1358,16 +1362,120 @@ def api_experiments(req):
                         for o in (opts or []) if isinstance(o, dict) and o.get("title") and o.get("idea")][:3]}
 
 
+# ----------------------------------------------------------------------------------------------
+# Educator verification (Vonage Verify v2, email channel). See verification.py.
+# ----------------------------------------------------------------------------------------------
+EDUCATOR = {}          # lazily built context: store (storage backend), client, domains and the limits below
+EDUCATOR_LOCK = threading.Lock()
+PENDING_TTL = 15 * 60  # seconds a sent code stays usable on our side (kept in storage: instances agree)
+MAX_WRONG = 5          # wrong codes before a request is dropped
+# Code emails cost money and land in someone's inbox, so every limit is kept in storage (all instances agree):
+# per mailbox (+tags stripped) and client per hour, per domain per hour, and for the whole server per day.
+LIMIT_DEFAULTS = {"limit": ("VERIFY_MAX_PER_HOUR", 3), "per_ip": ("VERIFY_MAX_PER_IP", 5),
+                  "per_domain": ("VERIFY_MAX_PER_DOMAIN", 20), "per_day": ("VERIFY_MAX_PER_DAY", 200)}
+mailbox = verification.mailbox
+
+
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def educator_ctx():
+    with EDUCATOR_LOCK:
+        if not EDUCATOR:
+            key, secret = os.environ.get("VONAGE_API_KEY", "").strip(), os.environ.get("VONAGE_API_SECRET", "").strip()
+            if not key or not secret:
+                raise ApiError(503, "Educator verification isn't set up on this server (missing Vonage keys).")
+            EDUCATOR.update(
+                store=storage.get(),
+                client=verification.Vonage(key, secret, brand=os.environ.get("VONAGE_BRAND", "Deep Zoom").strip(),
+                                           code_length=int(os.environ.get("VONAGE_CODE_LENGTH", "6") or 6),
+                                           url=os.environ.get("VONAGE_VERIFY_URL", verification.VERIFY_URL)),
+                domains=verification.load_domains(),
+                **{k: env_int(env, d) for k, (env, d) in LIMIT_DEFAULTS.items()})
+        return EDUCATOR
+
+
+def api_educator_start(req, client_ip=None):
+    ctx = educator_ctx()
+    lim = {k: ctx.get(k, d) for k, (_, d) in LIMIT_DEFAULTS.items()}
+    c = verification.classify(req.get("email"), ctx["domains"])
+    if c["kind"] == "rejected":
+        raise ApiError(400, c["reason"])
+    store = ctx["store"]
+    # Checked in this order; a refused check records nothing further down (the daily cap counts real sends only).
+    if not store.allow(f"educator-ip:{ip_key(client_ip or 'unknown')}", lim["per_ip"], 3600):
+        raise ApiError(429, "Too many codes requested from here. Try again in an hour.")
+    if not store.allow_code(mailbox(c["email"]), lim["limit"]):
+        raise ApiError(429, "Too many codes for this address. Try again in an hour.")
+    if not store.allow(f"educator-domain:{c['domain']}", lim["per_domain"], 3600):
+        raise ApiError(429, "Too many codes for this domain. Try again in an hour.")
+    if not store.allow("educator-day", lim["per_day"], 86400):
+        raise ApiError(503, "Verification is paused for today (too many requests). Try again tomorrow.")
+    try:
+        request_id = ctx["client"].start(c["email"])
+    except verification.VerifyError as e:
+        raise ApiError(e.status, str(e))
+    ctx["store"].put_request(request_id, c, PENDING_TTL)   # the code is bound to this email on the server
+    return {"request": request_id, "kind": c["kind"],
+            "institution": c["institution"]}
+
+
+def api_educator_check(req):
+    ctx = educator_ctx()
+    rid, code = str(req.get("request") or ""), str(req.get("code") or "").strip()
+    p = ctx["store"].take_request(rid) if rid else None
+    if not p:
+        raise ApiError(410, "This code has expired. Ask for a new one.")
+    if not code.isdigit():
+        raise ApiError(400, "Enter the code from the email (digits only).")
+    try:
+        result = ctx["client"].check(rid, code)
+    except verification.VerifyError as e:
+        raise ApiError(e.status, str(e))
+    if result == "wrong":
+        wrong = ctx["store"].count_wrong(rid)
+        if wrong is None or wrong >= MAX_WRONG:
+            ctx["store"].drop_request(rid)
+            raise ApiError(410, "Too many wrong codes, ask for a new one")
+        raise ApiError(400, "That code isn't right. Check the email and try again.")
+    ctx["store"].drop_request(rid)
+    if result != "ok":
+        raise ApiError(410, "This code has expired. Ask for a new one.")
+    status = "verified"   # any confirmed work/institutional address; free mail never gets this far
+    rec, token = ctx["store"].save_verified(p["email"], p["domain"], p["institution"], status)
+    if rec["status"] != "verified" or not token:   # revoked by an admin: a new code doesn't bring the badge back
+        raise ApiError(403, "This address can't be verified.")
+    return {"status": rec["status"], "institution": rec["institution"], "token": token}
+
+
+def api_educator_me(req):
+    rec = educator_ctx()["store"].by_token(req.get("token"))
+    if not rec:
+        raise ApiError(404, "Not verified on this server.")
+    return {"status": rec["status"], "institution": rec["institution"]}
+
+
 ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify,
           "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment, "/api/intent": api_intent,
           "/api/experiments": api_experiments,
-          "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
+          "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile,
+          "/api/educator/start": api_educator_start, "/api/educator/check": api_educator_check,
+          "/api/educator/me": api_educator_me, "/api/flows/unpublish": flows.unpublish}
+WITH_IP = (flows.publish, api_educator_start)   # handlers that also take the client's address (ip_key)
+SPA_PATHS = re.compile(r"^/(verified|w/[A-Za-z0-9_-]{1,64})/?$")   # client-side routes of the React app
+PICTURE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                   "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable"}
 ASSET_TYPES = {".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".woff2": "font/woff2"}   # Python 3.9 lacks some
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
 SMALL_BODY = 256 * 1024          # routes without a picture or a SimSpec
 BIG_ROUTES = ("/api/verify", "/api/simulate", "/api/whatif", "/api/explainer/propose", "/api/explainer/compile",
-              "/api/stt")   # a spoken question as WAV is ~32 KB per second
-RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
+              "/api/stt",   # a spoken question as WAV is ~32 KB per second
+              "/api/flows/publish")   # a published wonderflow carries its pictures (flows.MAX_PICTURES)
+RATE = {"limit": 240, "window": 60.0, "hits": {}, "swept": 0.0, "lock": threading.Lock()}
 # The React app has no inline script; /classic does, so it gets no CSP.
 REACT_CSP = "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -1378,10 +1486,33 @@ def local_name(host):
     return host in ("localhost", "127.0.0.1", "[::1]", "::1") or host.endswith(".localhost")
 
 
+def allowed_name(host):
+    """A local name, or one listed in `ALLOWED_HOSTS` (comma-separated, e.g. the Cloud Run service's domain)."""
+    if local_name(host):
+        return True
+    extra = {h.strip().lower().rstrip(".") for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return (host or "").lower().rstrip(".") in extra
+
+
+def ip_key(ip):
+    """The address a limit counts: IPv4 as is, IPv6 by its /64 (one subscriber usually holds a whole /64)."""
+    try:
+        a = ipaddress.ip_address(str(ip).strip())
+    except ValueError:
+        return str(ip)
+    if a.version == 6 and a.ipv4_mapped:
+        return str(a.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 else str(a)
+
+
 def rate_ok(ip):
     """Simple sliding-window limit per client address for /api/* (protects the paid upstream keys)."""
-    now = time.time()
+    now, ip = time.time(), ip_key(ip)
     with RATE["lock"]:
+        if not 0 <= now - RATE["swept"] < RATE["window"]:   # once per window: forget clients idle for a whole window
+            for k in [k for k, v in RATE["hits"].items() if not v or now - v[-1] >= RATE["window"]]:
+                del RATE["hits"][k]
+            RATE["swept"] = now
         hits = [t for t in RATE["hits"].get(ip, []) if now - t < RATE["window"]]
         ok = len(hits) < RATE["limit"]
         if ok:
@@ -1390,34 +1521,72 @@ def rate_ok(ip):
         return ok
 
 
+def bind_host():
+    """Address to listen on: `HOST` (container: 0.0.0.0), default 127.0.0.1 (this machine only)."""
+    return os.environ.get("HOST", "").strip() or "127.0.0.1"
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 60   # bounds reads and writes on the browser's socket (a stalled upload), not the upstream calls
 
     def _send(self, status, body, ctype="application/json", headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()   # ASCII escapes: a lone surrogate in model text cannot break the reply
+        headers = {"Cache-Control": "no-store", **(headers or {})}   # a caller may override it (immutable pictures)
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (headers or {}).items():
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def client_ip(self):
+        """The caller's address; behind Cloud Run (`TRUST_PROXY=1`) the LAST X-Forwarded-For entry, the one
+        Google's front end appends (earlier entries are whatever the client sent, so they can't be trusted)."""
+        if os.environ.get("TRUST_PROXY", "").strip() == "1":
+            last = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            if last:
+                return last
+        return self.client_address[0]
+
+    def _get_api(self, path, query):
+        """GET /api/flows, /api/flows/<id>, /api/pictures/<sha> -> True when handled."""
+        if path == "/api/flows" or path.startswith(("/api/flows/", "/api/pictures/")):
+            if not rate_ok(self.client_ip()):
+                self._send(429, {"error": "Too many requests, slow down a little"})
+                return True
+        try:
+            if path == "/api/flows":
+                q = {k: v[0] for k, v in parse_qs(query).items()}
+                self._send(200, flows.gallery(q))
+            elif path.startswith("/api/flows/"):
+                self._send(200, flows.get(path[len("/api/flows/"):]))
+            elif path.startswith("/api/pictures/"):
+                self._send(200, flows.picture(path[len("/api/pictures/"):]), "image/svg+xml", PICTURE_HEADERS)
+            else:
+                return False
+        except flows.FlowError as e:
+            self._send(e.status, {"error": str(e)})
+        except Exception as e:  # a damaged stored document must not take the request down silently
+            log(f"500 {path:<12} {scrub(repr(e))}")
+            self._send(500, {"error": "Server error"})
+        return True
+
     def _refuse(self, post, ctype="application/json"):
-        """Stops cross-site requests and DNS rebinding before they reach the paid APIs: the Host must be local, a present
-        Origin must be local, and a POST must declare JSON (which a cross-site form or no-cors fetch cannot do without a
-        CORS preflight that this server never answers). Returns (status, message) or None."""
+        """Stops cross-site requests and DNS rebinding before they reach the paid APIs: the Host must be local (or
+        listed in `ALLOWED_HOSTS`, the deployed name), a present Origin must be too, and a POST must declare JSON
+        (which a cross-site form or no-cors fetch cannot do without a CORS preflight that this server never answers).
+        Returns (status, message) or None."""
         host = (self.headers.get("Host") or "").strip()
         name = host[:host.find("]") + 1] if host.startswith("[") else host.rsplit(":", 1)[0]
-        if not local_name(name):
+        if not allowed_name(name):
             return 403, "Forbidden host"
         origin = self.headers.get("Origin")
         if origin is not None:
             try:
                 o = urlparse(origin)
-                ok = o.scheme in ("http", "https") and local_name(o.hostname)
+                ok = o.scheme in ("http", "https") and allowed_name(o.hostname)
             except ValueError:
                 ok = False
             if not ok:
@@ -1427,7 +1596,8 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         bad = self._refuse(False)
         if bad:
             return self._send(bad[0], {"error": bad[1]})
@@ -1438,6 +1608,8 @@ class Handler(BaseHTTPRequestHandler):
             f = HERE / "fonts" / "Artific-Variable.ttf"
             if f.is_file():
                 return self._send(200, f.read_bytes(), "font/ttf")
+        if react and SPA_PATHS.match(path):
+            path = "/"
         if path == "/" or (react and path.startswith("/assets/")):
             f = (WEB_DIST / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if WEB_DIST.resolve() in f.parents and f.is_file():   # never serve anything outside web/dist
@@ -1458,6 +1630,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")), "stt": bool(KEYS.get("stt")), "tavily": bool(KEYS.get("tavily")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})
+        if self._get_api(path, url.query):
+            return
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -1465,10 +1639,11 @@ class Handler(BaseHTTPRequestHandler):
         bad = self._refuse(True, "audio/wav" if path == "/api/stt" else "application/json")   # before the rate limit
         if bad:
             return self._send(bad[0], {"error": bad[1]})
-        fn = ROUTES.get(path) or {"/api/tts": api_tts, "/api/stt": api_stt}.get(path)
+        fn = ROUTES.get(path) or {"/api/tts": api_tts, "/api/stt": api_stt, "/api/flows/publish": flows.publish}.get(path)
         if not fn:   # unknown route: answer without reading the body
             return self._send(404, {"error": "not found"})
-        if not rate_ok(self.client_address[0]):
+        ip = ip_key(self.client_ip())
+        if not rate_ok(ip):
             return self._send(429, {"error": "Too many requests, slow down a little"})
         try:
             size = int(self.headers.get("Content-Length", 0))
@@ -1497,8 +1672,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Body must be a JSON object"})
         t0 = time.time()
         try:
-            res = fn(req)
-        except ApiError as e:
+            res = fn(req, ip) if fn in WITH_IP else fn(req)
+        except (ApiError, flows.FlowError) as e:
             log(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
             return self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
         except Exception as e:  # keep the server alive on anything unexpected; details stay in the server log
@@ -3482,7 +3657,7 @@ def main():
     port = int(os.environ.get("PORT", "8020"))
     for p in range(port, port + 20):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            server = ThreadingHTTPServer((bind_host(), p), Handler)
             break
         except OSError:
             print(f"Port {p} is busy, trying {p + 1}…")

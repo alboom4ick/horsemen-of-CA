@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
+import flows
 import storage
 import verification
 from exprcheck import EXPR_HELP
@@ -1138,7 +1139,10 @@ ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api
           "/api/experiments": api_experiments,
           "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile,
           "/api/educator/start": api_educator_start, "/api/educator/check": api_educator_check,
-          "/api/educator/me": api_educator_me}
+          "/api/educator/me": api_educator_me, "/api/flows/unpublish": flows.unpublish}
+SPA_PATHS = re.compile(r"^/(verified|w/[A-Za-z0-9_-]{1,64})/?$")   # client-side routes of the React app
+PICTURE_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                   "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=31536000, immutable"}
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
 RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
 
@@ -1155,19 +1159,58 @@ def rate_ok(ip):
         return ok
 
 
+def bind_host():
+    """Address to listen on: `HOST` (container: 0.0.0.0), default 127.0.0.1 (this machine only)."""
+    return os.environ.get("HOST", "").strip() or "127.0.0.1"
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, status, body, ctype="application/json"):
+    def _send(self, status, body, ctype="application/json", headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode()
+        headers = {"Cache-Control": "no-store", **(headers or {})}
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        for k, v in headers.items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def client_ip(self):
+        """The caller's address; behind Cloud Run (`TRUST_PROXY=1`) the first X-Forwarded-For address."""
+        if os.environ.get("TRUST_PROXY", "").strip() == "1":
+            first = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if first:
+                return first
+        return self.client_address[0]
+
+    def _get_api(self, path, query):
+        """GET /api/flows, /api/flows/<id>, /api/pictures/<sha> -> True when handled."""
+        if path == "/api/flows" or path.startswith("/api/flows/"):
+            if not rate_ok(self.client_ip()):
+                self._send(429, {"error": "Too many requests, slow down a little"})
+                return True
+        try:
+            if path == "/api/flows":
+                q = {k: v[0] for k, v in parse_qs(query).items()}
+                self._send(200, flows.gallery(q))
+            elif path.startswith("/api/flows/"):
+                self._send(200, flows.get(path[len("/api/flows/"):]))
+            elif path.startswith("/api/pictures/"):
+                self._send(200, flows.picture(path[len("/api/pictures/"):]), "image/svg+xml", PICTURE_HEADERS)
+            else:
+                return False
+        except flows.FlowError as e:
+            self._send(e.status, {"error": str(e)})
+        except Exception as e:  # a damaged stored document must not take the request down silently
+            print(f"500 {path:<12} {e!r}")
+            self._send(500, {"error": "Server error"})
+        return True
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         react = (WEB_DIST / "index.html").is_file()
         if path == "/classic" or (path == "/" and not react):
             return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
@@ -1175,6 +1218,8 @@ class Handler(BaseHTTPRequestHandler):
             f = HERE / "fonts" / "Artific-Variable.ttf"
             if f.is_file():
                 return self._send(200, f.read_bytes(), "font/ttf")
+        if react and SPA_PATHS.match(path):
+            path = "/"
         if path == "/" or (react and path.startswith("/assets/")):
             f = (WEB_DIST / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if WEB_DIST.resolve() in f.parents and f.is_file():   # never serve anything outside web/dist
@@ -1185,11 +1230,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")), "stt": bool(KEYS.get("stt")), "tavily": bool(KEYS.get("tavily")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})
+        if self._get_api(path, url.query):
+            return
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if not rate_ok(self.client_address[0]):
+        ip = self.client_ip()
+        if not rate_ok(ip):
             return self._send(429, {"error": "Too many requests, slow down a little"})
         try:
             size = int(self.headers.get("Content-Length", 0))
@@ -1218,14 +1266,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/tts":
                 audio, ctype = api_tts(req)
                 return self._send(200, audio, ctype)
-            fn = ROUTES.get(path)
-            if not fn:
-                return self._send(404, {"error": "not found"})
-            res = fn(req)
+            if path == "/api/flows/publish":
+                res = flows.publish(req, ip)
+            else:
+                fn = ROUTES.get(path)
+                if not fn:
+                    return self._send(404, {"error": "not found"})
+                res = fn(req)
             print(f"200 {path:<12} {time.time() - t0:5.1f}s  "
                   f"{str(req.get('action') or req.get('title') or req.get('idea') or req.get('question') or '')[:60]}")
             self._send(200, res)
-        except ApiError as e:
+        except (ApiError, flows.FlowError) as e:
             print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
             self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
         except Exception as e:  # keep the server alive on anything unexpected
@@ -3195,7 +3246,7 @@ def main():
     port = int(os.environ.get("PORT", "8020"))
     for p in range(port, port + 20):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            server = ThreadingHTTPServer((bind_host(), p), Handler)
             break
         except OSError:
             print(f"Port {p} is busy, trying {p + 1}…")

@@ -57,14 +57,14 @@ Return ONLY a JSON object:
  "narration": "the spoken text",
  "picture_kind": "drawing" | "diagram" | "chart" | "map",
  "picture_prompt": "the exact request for Espresso",
- "zoom_targets": ["4-7 parts or aspects that will be labelled in the picture and are worth zooming into next"],
+ "zoom_targets": ["the parts or aspects that will be labelled in the picture and are worth zooming into next (count as given by DEPTH)"],
  "directions": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing" | "diagram" | "chart" | "map"}],
  "wider": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing" | "diagram" | "chart" | "map"}],
  "contains_label": "only for a zoom-OUT level: the exact label text that names the previous subject in this picture, else empty"}
 
 Content rules:
 - Accuracy first. Only well-established facts that a textbook or encyclopedia would state. No myths, no invented numbers. If unsure, leave it out.
-- Narration: 45-80 words, shown as subtitles while it is spoken: short sentences (max 14 words each), warm storyteller voice
+- Narration: length as given by DEPTH (words), shown as subtitles while it is spoken: short sentences (max 14 words each), warm storyteller voice
   speaking to the learner as "you", 1-2 surprising but true facts, end by inviting them to zoom into one of the labelled parts.
   Plain text, no markdown, no lists, no emojis.
 - directions: EXACTLY 3 ways to go deeper from THIS level. They are fixed for this level and shown every time the learner asks to
@@ -256,9 +256,9 @@ brief that the next step turns into a running simulation the learner can grab, d
 Return ONLY JSON:
 {"title": "2-5 words",
  "subject": "the plain textbook name of the setup, 1-5 words: 'a simple pendulum', 'a first-class lever', 'a block on an inclined plane'",
- "narration": "40-70 words, spoken: what this experiment shows, the key law in plain words, and what to try (drag this, change that). Short sentences, plain text, speak to the learner as you.",
+ "narration": "spoken, length as given by DEPTH (words): what this experiment shows, the key law in plain words, and what to try (drag this, change that). Short sentences, plain text, speak to the learner as you.",
  "picture_prompt": "the exact request for Espresso",
- "zoom_targets": ["the 3-6 labelled parts of the picture"],
+ "zoom_targets": ["the labelled parts of the picture (count as given by DEPTH)"],
  "sim_brief": "for the simulation step: state variables with units and start values, the governing equations, which labelled part moves how (rotates about which point, slides along what, stretches from which end), 3-5 parameters with realistic default values and ranges, instant events (bounces, stops), and one playful challenge with a checkable goal"}
 
 Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing):
@@ -362,18 +362,31 @@ def path_text(path):
 # ----------------------------------------------------------------------------------------------
 # HTTP handlers
 # ----------------------------------------------------------------------------------------------
+def depth_of(req):
+    """Validated depth from a request (default moderate) -> (depth, DEPTH prompt line, limits)."""
+    depth = req.get("depth") or "moderate"
+    if depth not in explainer.DEPTHS:
+        raise ApiError(400, f"depth must be one of {', '.join(explainer.DEPTHS)}")
+    lim = explainer.LIMITS_BY_DEPTH[depth]
+    line = (f"DEPTH: {depth} — label {lim['labels_min']}–{lim['labels_max']} parts, "
+            f"narration {lim['words_min']}–{lim['words_max']} words")
+    return depth, line, lim
+
+
 def api_level(req):
+    _, depth_line, lim = depth_of(req)
     action = req.get("action") or {}
     kind = action.get("type", "start")
     value = str(action.get("value", "")).strip()[:300]
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
-            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}")
+            f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}\n"
+            f"{depth_line}")
     lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
     lvl["picture_kind"] = lvl.get("picture_kind") if lvl.get("picture_kind") in ("drawing", "diagram", "chart", "map") else "diagram"
-    lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:8]
+    lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:lim["labels_max"]]
     lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
     lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
     lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
@@ -902,10 +915,11 @@ def api_explainer_compile(req):
 
 
 def api_experiment(req):
+    _, depth_line, lim = depth_of(req)
     idea = str(req.get("idea", "")).strip()[:300]
     if not idea:
         raise ApiError(400, "Describe the experiment first")
-    user = f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}"
+    user = f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}\n{depth_line}"
     lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING)
     for k in ("title", "narration", "picture_prompt", "sim_brief"):
         if not isinstance(lvl, dict) or not lvl.get(k):
@@ -913,7 +927,7 @@ def api_experiment(req):
     return {"title": str(lvl["title"])[:80], "narration": str(lvl["narration"])[:900], "picture_kind": "diagram",
             "picture_prompt": str(lvl["picture_prompt"])[:600], "sim_brief": str(lvl["sim_brief"])[:2000],
             "subject": str(lvl.get("subject") or "").strip()[:80],
-            "zoom_targets": [str(t) for t in (lvl.get("zoom_targets") or [])][:8], "directions": []}
+            "zoom_targets": [str(t) for t in (lvl.get("zoom_targets") or [])][:lim["labels_max"]], "directions": []}
 
 
 def api_experiments(req):

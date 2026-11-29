@@ -49,8 +49,7 @@
 > **Live demo: [wonderflow-tpru7igijq-ey.a.run.app](https://wonderflow-tpru7igijq-ey.a.run.app)**
 > (Google Cloud Run, Frankfurt). Try `the human heart`, then click a label to zoom in. Or try
 > `experiment: a simple pendulum` → **⚡ Bring it to life** → ask *"what if we were on the Moon?"*.
-> The hosted demo runs **Espresso + Gemini + Vonage**. Gradium voice and Tavily sources are switched on when you
-> run it with their keys ([Run it](#-run-it)); without them the app falls back to the browser's voice and model-only facts.
+> The hosted demo runs **Espresso + Gemini + Gradium + Vonage**: press 🎤 and ask your question out loud.
 
 **What it is.** wonderflow turns any topic into an *explorable, living* picture. Type "the human heart" or
 "a cannonball fired from a cliff": a labelled diagram appears, a voice explains it, and you **zoom into any label** to get

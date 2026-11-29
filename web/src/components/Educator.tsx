@@ -31,7 +31,7 @@ export function AuthorBadge() {
   return <span className="vbadge small" title="Made by a verified educator">{badgeText(educator)}</span>;
 }
 
-type Step = {k: "email"} | {k: "code"; request: string; email: string; review: boolean; institution: string | null} | {k: "done"};
+type Step = {k: "email"} | {k: "code"; request: string; email: string; institution: string} | {k: "done"};
 
 export function VerifyDialog() {
   const open = useStore(s => s.verifyOpen), educator = useStore(s => s.educator);
@@ -48,7 +48,7 @@ export function VerifyDialog() {
     setBusy(true); setErr("");
     try {
       const r = await api.educatorStart(email);
-      setStep({k: "code", request: r.request, email: email.trim(), review: r.kind === "review", institution: r.institution});
+      setStep({k: "code", request: r.request, email: email.trim(), institution: r.institution});
       setCode("");
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -79,9 +79,7 @@ export function VerifyDialog() {
         {step.k === "code" && (
           <form onSubmit={e => { e.preventDefault(); if (!busy) checkCode(); }}>
             <p>We sent a code to <b>{step.email}</b>. It can take a minute to arrive; check spam too.</p>
-            {step.review
-              ? <p className="vnote">This address isn't on our university list, so after the code we'll review it by hand before the badge appears.</p>
-              : <p className="vnote">Institution: <b>{step.institution}</b></p>}
+            <p className="vnote">Your badge will show: <b>{step.institution}</b></p>
             <input ref={input} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" placeholder="6-digit code" value={code}
               onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 10))} required />
             <div className="vrow"><button type="button" className="tbtn" onClick={() => setStep({k: "email"})}>Use another email</button>
@@ -92,7 +90,7 @@ export function VerifyDialog() {
           <div>
             <p>{educator?.status === "verified"
               ? <>You're verified. Your study flows show <span className="vbadge small">{badgeText(educator)}</span></>
-              : <>Thanks — your email is confirmed and waiting for review. The badge appears once it's approved.</>}</p>
+              : <>Your email is confirmed, but this address can't show a badge.</>}</p>
             <div className="vrow"><button className="tbtn on" onClick={close}>Done</button></div>
           </div>
         )}

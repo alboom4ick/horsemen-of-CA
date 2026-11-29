@@ -46,11 +46,20 @@ class EducatorApi(unittest.TestCase):
         me = deepzoom.api_educator_me({"token": done["token"]})
         self.assertEqual(me, {"status": "verified", "institution": "Humboldt Universität Berlin"})
 
-    def test_work_domain_goes_to_review(self):
+    def test_work_domain_is_verified_at_once(self):
+        r = self.start("dr@charite.de")
+        self.assertEqual((r["kind"], r["institution"]), ("work", "charite.de"))
+        self.fake.results[(r["request"], "1")] = "ok"
+        done = deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        self.assertEqual((done["status"], done["institution"]), ("verified", "charite.de"))
+
+    def test_earlier_pending_record_is_verified_on_next_code(self):
+        store = deepzoom.educator_ctx()["store"]
+        store.save_verified("dr@charite.de", "charite.de", "charite.de", "pending")   # from the review era
         r = self.start("dr@charite.de")
         self.fake.results[(r["request"], "1")] = "ok"
         done = deepzoom.api_educator_check({"request": r["request"], "code": "1"})
-        self.assertEqual(done["status"], "pending")
+        self.assertEqual(done["status"], "verified")
 
     def test_free_mail_refused_without_sending(self):
         with self.assertRaises(deepzoom.ApiError) as e:

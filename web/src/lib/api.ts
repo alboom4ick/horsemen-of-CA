@@ -26,7 +26,7 @@ export const api = {
   explainerPropose: (b: Record<string, unknown>) => post<{skeleton: ExplainerSkeleton}>("/api/explainer/propose", b),
   explainerCompile: (b: Record<string, unknown>) => post<{explainer: ExplainerSpec; sim: SimSpec}>("/api/explainer/compile", b),
   educatorStart: (email: string) =>
-    post<{request: string; kind: "academic" | "review"; institution: string | null}>("/api/educator/start", {email}),
+    post<{request: string; kind: "academic" | "work"; institution: string}>("/api/educator/start", {email}),
   educatorCheck: (request: string, code: string) =>
     post<Educator & {token: string}>("/api/educator/check", {request, code}),
   /** null when the server does not know this token (forget it); throws when the server can't be asked (keep it). */

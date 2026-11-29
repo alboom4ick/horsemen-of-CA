@@ -1,13 +1,14 @@
 """Educator verification for Deep Zoom (standard library only).
 
 A professor or expert proves they control a work/institutional email address with a one-time code sent by
-Vonage Verify v2 (email channel). University domains (Hipo university-domains-list) are verified at once; other
-work domains wait for an admin's review; free mail providers are refused.
+Vonage Verify v2 (email channel). Any work or institutional address is verified once its code is confirmed:
+university domains (Hipo university-domains-list) show the university's name, other work domains show the domain;
+free mail providers are refused.
 
 The verifier record is the seed of a future user account: keep storage behind `Store` so it can move to a
 database (GCP) without touching the endpoints.
 
-Admin review:  python3 verification.py pending | approve <id> [institution] | reject <id>
+Admin (optional): python3 verification.py pending | approve <id> [institution] | reject <id>  (reject revokes a badge)
 """
 import base64
 import hashlib
@@ -51,7 +52,7 @@ def load_domains(path=DOMAINS_FILE):
 
 
 def classify(email, domains):
-    """-> {"kind": "academic"|"review"|"rejected", "email", "domain", "institution", "reason"}"""
+    """-> {"kind": "academic"|"work"|"rejected", "email", "domain", "institution", "reason"}"""
     out = {"kind": "rejected", "email": "", "domain": "", "institution": "", "reason": ""}
     if not isinstance(email, str):
         out["reason"] = "Enter your work or institutional email address."
@@ -72,7 +73,7 @@ def classify(email, domains):
         if cand in domains:
             out.update(kind="academic", domain=cand, institution=domains[cand][0])
             return out
-    out.update(kind="review", domain=host, institution=host)
+    out.update(kind="work", domain=host, institution=host)
     return out
 
 

@@ -135,13 +135,14 @@ Professors and experts click **Verify as educator**, enter their work or institu
 Vonage Verify sends to it. Study flows they make then show `✔ Verified · <institution>` — the institution only,
 never the person's name.
 
-- University domains (open [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`)
-  are verified at once, subdomains included. Other work domains wait for review; free mail providers are refused.
+- Any work or institutional address is verified as soon as its code is confirmed. University domains (open
+  [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`, subdomains included)
+  show the university's name; other work domains show the domain. Free mail providers are refused.
 - Keys in `.env`: `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_BRAND`; optional `VONAGE_CODE_LENGTH` (6),
   `VERIFY_MAX_PER_HOUR` (3 codes per address per hour), `VONAGE_VERIFY_URL`.
 - Records live in `deepzoom_data/verifications.json` (git-ignored: it holds emails). The browser keeps only an opaque
   token; the server stores its hash and is the only judge of who is verified.
-- Review pending addresses: `python3 verification.py pending`, then `approve <id> [institution name]` or `reject <id>`.
+- No admin step is needed. Optional: `python3 verification.py reject <id>` revokes a badge; `approve <id> <name>` sets a nicer institution name.
 
 ## Frontend: React + TypeScript (`web/`)
 

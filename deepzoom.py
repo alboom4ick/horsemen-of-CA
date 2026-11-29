@@ -1103,7 +1103,7 @@ def api_educator_start(req):
         ctx["pending"].pop(rid, None)
     ctx["pending"][request_id] = {**c, "t": now}   # the code is bound to this email on the server
     return {"request": request_id, "kind": c["kind"],
-            "institution": c["institution"] if c["kind"] == "academic" else None}
+            "institution": c["institution"]}
 
 
 def api_educator_check(req):
@@ -1124,7 +1124,7 @@ def api_educator_check(req):
     ctx["pending"].pop(rid, None)
     if result != "ok":
         raise ApiError(410, "This code has expired. Ask for a new one.")
-    status = "verified" if p["kind"] == "academic" else "pending"
+    status = "verified"   # any confirmed work/institutional address; free mail never gets this far
     rec, token = ctx["store"].save_verified(p["email"], p["domain"], p["institution"], status)
     return {"status": rec["status"], "institution": rec["institution"], "token": token}
 

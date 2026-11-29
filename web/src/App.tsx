@@ -36,12 +36,12 @@ export function App() {
   useShortcuts();
   return (
     <>
-      <section className="stage">
+      <section className="stage" inert={verified}>
         <TopBar />
         <Stage />
         <Journey />
       </section>
-      <ErrorBoundary what="chat"><Chat /></ErrorBoundary>
+      <div style={{display: "contents"}} inert={verified}><ErrorBoundary what="chat"><Chat /></ErrorBoundary></div>
       <VerifyDialog />
       <PublishDialog />
       <Toast />

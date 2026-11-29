@@ -74,6 +74,7 @@ export const api = {
     const r = await fetch("/api/flows" + query);
     const d = await r.json().catch(() => ({error: r.statusText}));
     if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
+    if (!d || !Array.isArray(d.items)) throw new Error("The gallery answered with something unexpected.");
     return d as GalleryPage;
   },
   /** A published wonderflow; null when it doesn't exist (or was unpublished). */

@@ -24,6 +24,8 @@ MAX_PICTURES = 8 * 1024 * 1024                 # 8 MB per wonderflow
 MAX_DOC = 900 * 1024                           # the stored document without pictures (Firestore limit is 1 MiB)
 PUBLISH_LIMIT, PUBLISH_WINDOW = 20, 3600.0     # publishes per client per hour (per process)
 PAGE = 24
+NODE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")   # the web app makes "n<seq>"; ids are spliced into SVG id="…"
+SOURCE_URL = re.compile(r"^https?://[^\s<>\"']+$", re.I)   # node.sources[].url becomes an <a href>
 SHA_REF = re.compile(r"^sha:([0-9a-f]{64})$")
 DENIED = "This wonderflow can't be changed from this browser."
 CLAIMS = ("author", "verified", "institution", "forked_from", "forkedFrom", "published")   # only the server sets these
@@ -82,6 +84,30 @@ def _forked_from(store, ref):
     if src.get("author", {}).get("verified") and src["author"].get("institution"):
         out["institution"] = src["author"]["institution"]
     return out
+
+
+def _is_id(v):
+    return isinstance(v, str) and bool(NODE_ID.match(v))
+
+
+def _check_ids(flow, nodes, order):
+    """Every level id the viewer uses (keys, node.id, parent, children, order, cur) must be a plain id: the web app
+    puts them into HTML (stage.ts: scopeIds prefix). Also node.sources must be http(s) links. -> FlowError 400."""
+    bad = FlowError(400, "Bad level id in the wonderflow.")
+    for key, node in nodes.items():
+        if not _is_id(key) or not isinstance(node, dict) or node.get("id") != key:
+            raise bad
+        if node.get("parent") is not None and not _is_id(node["parent"]):
+            raise bad
+        children = node.get("children", {})
+        if not isinstance(children, dict) or not all(_is_id(c) for c in children.values()):
+            raise bad
+        sources = node.get("sources", [])
+        if not isinstance(sources, list) or not all(
+                isinstance(x, dict) and isinstance(x.get("url"), str) and SOURCE_URL.match(x["url"]) for x in sources):
+            raise FlowError(400, "Level sources must be http(s) links.")
+    if not all(_is_id(o) for o in order) or (flow.get("cur") is not None and not _is_id(flow["cur"])):
+        raise bad
 
 
 def _pictures(store, nodes, order):
@@ -152,6 +178,7 @@ def publish(req, client_ip):
         raise FlowError(400, "Bad level order.")
     if len(nodes) > MAX_LEVELS:
         raise FlowError(413, f"A published wonderflow can have at most {MAX_LEVELS} levels.")
+    _check_ids(flow, nodes, order)
 
     store = storage.get()
     fid, key = req.get("id"), req.get("publisher_key")

@@ -96,12 +96,23 @@ function holdLayer(L: HTMLDivElement) {
 }
 
 /** Push the current picture toward the clicked point while the next level is being made: feels like flying in. */
+/* The lens: a ring that opens where you clicked and stays while the next picture is being made. */
+function lens(cx: number, cy: number, size: number) {
+  dropLens();
+  if (!dom.vp) return;
+  const d = document.createElement("div");
+  d.className = "lens"; d.style.left = cx + "px"; d.style.top = cy + "px"; d.style.setProperty("--s", Math.max(70, Math.min(220, size)) + "px");
+  dom.vp.appendChild(d);
+}
+function dropLens() { dom.vp?.querySelectorAll(".lens").forEach(l => { l.classList.add("out"); setTimeout(() => l.remove(), 500); }); }
+
 export function holdZoom(rect?: DOMRect | null) {
   const L = currentLayer(); if (!L) return;
   holdLayer(L);
   const vr = vpRect();
   const cx = rect ? rect.left + rect.width / 2 - vr.left : vr.width / 2;
   const cy = rect ? rect.top + rect.height / 2 - vr.top : vr.height / 2;
+  lens(vr.width / 2, vr.height / 2, rect ? Math.max(rect.width, rect.height) * 2.4 : 160);
   const tx = vr.width / 2 - cx, ty = vr.height / 2 - cy;
   L.style.transformOrigin = `${cx}px ${cy}px`;
   L.style.transition = "transform 1.4s cubic-bezier(.6,0,.25,1), filter 1.4s, opacity 1.4s";
@@ -124,6 +135,7 @@ export function holdZoomOut() {
   }, 1400));
 }
 export function releaseZoom() {
+  dropLens();
   const L = currentLayer(); if (!L) return; clearTimeout(drift.get(L));
   L.style.transition = "transform .8s ease, filter .8s, opacity .8s"; L.style.transform = "none"; L.style.filter = "none"; L.style.opacity = "1";
   L.style.pointerEvents = ""; idleHint(true);
@@ -139,6 +151,7 @@ function finishReveal(node: LevelNode, L: HTMLDivElement) {
 
 export function reveal(node: LevelNode, dir: "in" | "out") {
   stageHooks.stopLive();   // a simulation belongs to the picture it runs on
+  dropLens();
   const old = currentLayer(); if (old) clearTimeout(drift.get(old));
   const L = makeLayer(node); L.classList.add("current");
   L.style.transition = "none"; L.style.opacity = "0";
@@ -205,4 +218,4 @@ export function swapPicture(node: LevelNode) {
   finishReveal(node, L);
 }
 
-export function clearLayers() { dom.layers?.querySelectorAll(".layer").forEach(l => l.remove()); hint(null); }
+export function clearLayers() { dropLens(); dom.layers?.querySelectorAll(".layer").forEach(l => l.remove()); hint(null); }

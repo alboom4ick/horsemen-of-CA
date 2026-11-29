@@ -1,0 +1,149 @@
+/* ---------- wonderflow UX pass: the picture is the hero ----------
+   Loaded last; everything here overrides app.css. Delete this file (and its import in main.tsx) to get the old look. */
+:root{--ease:cubic-bezier(.2,.7,.2,1);--glass:color-mix(in srgb,var(--panel) 78%,transparent)}
+
+/* top bar: brand, the path, settings, new topic */
+.top{gap:10px}
+.top .crumbs{flex:1 1 auto;gap:0}
+.top .crumb{display:flex;align-items:center;min-width:0}
+.top .crumbs button{max-width:260px;font-size:14px;padding:5px 9px;transition:background .15s,color .15s}
+.top .crumbs button.cur{color:var(--text);font-weight:600;background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.top .crumbs .sep{width:14px;height:14px;color:var(--faint);stroke-width:2}
+.top .crumbs .gap{color:var(--faint);padding:0 6px}
+.top .crumb:last-child{min-width:auto}
+.tbtn.ic{padding:6px 8px}
+.tbtn{transition:color .15s,border-color .15s,background .15s,transform .15s var(--ease)}
+.tbtn:active{transform:scale(.96)}
+.settings{position:relative}
+.settings .dotsep{color:var(--faint)}
+.settings .menu{position:absolute;right:0;top:calc(100% + 8px);width:300px;background:var(--panel);border:1px solid var(--border);border-radius:16px;
+  box-shadow:0 18px 50px rgba(11,21,51,.16),0 2px 6px rgba(11,21,51,.06);padding:8px;z-index:60;animation:menuin .22s var(--ease);transform-origin:top right}
+@keyframes menuin{from{opacity:0;transform:translateY(-4px) scale(.97)}to{opacity:1;transform:none}}
+.settings .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 10px;border-radius:10px;cursor:pointer}
+.settings .row:hover{background:var(--hover)}
+.settings .row.col{flex-direction:column;align-items:flex-start;cursor:default}
+.settings .row.col:hover{background:transparent}
+.settings .lab{font-size:13px;color:var(--muted)}
+.settings .depth{width:100%;display:flex}
+.settings .depth button{flex:1}
+.settings .keys{border-top:1px solid var(--border);margin-top:4px;padding:10px 10px 4px;font-size:11.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.settings kbd{font:11px var(--mono);border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--muted);background:var(--bg)}
+.sw{appearance:none;-webkit-appearance:none;width:36px;height:22px;border-radius:999px;background:var(--border);position:relative;cursor:pointer;transition:background .2s;flex:none;margin:0}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(11,21,51,.25);transition:transform .22s var(--ease)}
+.sw:checked{background:var(--accent)}
+.sw:checked::after{transform:translateX(14px)}
+
+/* the stage takes the whole column; the journey map floats over it */
+.stage{position:relative}
+#vp{margin:0 16px 16px;border-radius:22px}
+#journey{position:absolute;left:28px;right:28px;bottom:28px;height:min(44vh,380px);margin:0;z-index:40;
+  box-shadow:0 24px 70px rgba(5,15,50,.38),0 2px 8px rgba(5,15,50,.2);transition:height .35s var(--ease),opacity .3s,transform .35s var(--ease)}
+body.journey-closed #journey{height:min(44vh,380px);opacity:0;transform:translateY(24px) scale(.98);pointer-events:none;border:1px solid #1C2752}
+
+/* picture meta, top left: what it is and what to do */
+.meta{position:absolute;left:16px;top:14px;z-index:3;display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
+.meta .kindtag,.meta .hint{position:static}
+.meta .kindtag{display:flex;align-items:center;gap:5px;font:500 11.5px var(--sans);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 10px 3px 8px;background:var(--glass);backdrop-filter:blur(8px);pointer-events:auto}
+.meta .kindtag .i{width:13px;height:13px}
+.meta .hint{font-size:12.5px;padding-left:4px}
+
+/* filmstrip: the way down, bottom left */
+.strip{position:absolute;left:14px;bottom:14px;z-index:5;display:flex;gap:6px;padding:6px;border-radius:16px;background:var(--glass);border:1px solid var(--border);backdrop-filter:blur(10px);box-shadow:var(--shadow);animation:stripin .5s var(--ease)}
+@keyframes stripin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.strip .fr{position:relative;width:52px;height:40px;border-radius:10px;border:1.5px solid var(--border);background:#fff;padding:0;overflow:hidden;display:grid;place-items:center;transition:transform .18s var(--ease),border-color .15s}
+.strip .fr img{width:100%;height:100%;object-fit:contain;display:block}
+.strip .fr span{position:absolute;left:3px;bottom:2px;font:600 9.5px var(--mono);color:var(--muted);background:rgba(255,255,255,.9);border-radius:4px;padding:0 3px}
+.strip .fr:hover{transform:translateY(-3px);border-color:var(--accent-soft)}
+.strip .fr.on{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.strip .fr.on span{color:#fff;background:var(--accent)}
+.strip .fr.map{background:#0A1230;border-color:#1C2752;color:#C3CBE6;width:46px}
+.strip .fr.map .i{width:18px;height:18px}
+.strip .fr.map span{background:transparent;color:#8C97BD;left:auto;right:4px}
+.strip .fr.map.on{border-color:var(--accent)}
+
+/* narrator: a light pill and karaoke subtitles */
+#player{width:min(520px,52%);background:var(--glass);color:var(--text);border:1px solid var(--border);backdrop-filter:blur(14px) saturate(1.4);box-shadow:0 10px 30px rgba(11,21,51,.10)}
+.pb{color:var(--muted)}
+.pb:hover{background:var(--hover);color:var(--text)}
+.pb.main{color:#fff}
+.pb.rate{border-color:var(--border);color:var(--muted)}
+.pticks i{background:color-mix(in srgb,var(--text) 22%,transparent)}
+#pSeek::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--accent) var(--f),color-mix(in srgb,var(--text) 12%,transparent) var(--f))}
+#pSeek::-moz-range-track{background:color-mix(in srgb,var(--text) 12%,transparent)}
+#pSeek::-webkit-slider-thumb{background:var(--accent);box-shadow:0 0 0 4px rgba(0,71,255,.18)}
+.ptime{color:var(--muted);opacity:1;min-width:76px}
+#subs{bottom:70px}
+#subs span{background:rgba(11,21,51,.84);backdrop-filter:blur(6px);font:500 20px/1.5 var(--sans);padding:6px 14px;border-radius:12px;letter-spacing:-.005em}
+#subs i{font-style:normal;color:rgba(255,255,255,.55);transition:color .18s}
+#subs i.said{color:#fff}
+#subs i.now{color:#9EC1FF}
+
+/* stage buttons */
+.stagebtns{gap:8px}
+.stagebtns .tbtn.life{box-shadow:0 6px 18px rgba(0,71,255,.28)}
+
+/* making a level: the pipeline instead of a spinner */
+.steps{position:absolute;left:50%;z-index:6;pointer-events:none;transition:opacity .3s,transform .4s var(--ease)}
+.steps.big{top:auto;bottom:16%;transform:translateX(-50%);padding:18px 20px 14px;border-radius:22px;background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--border);
+  backdrop-filter:blur(18px) saturate(1.5);box-shadow:0 30px 80px rgba(11,21,51,.18),0 2px 8px rgba(11,21,51,.06);animation:stepsin .45s var(--ease)}
+.steps.small{top:14px;transform:translateX(-50%);padding:5px 8px;border-radius:999px;background:var(--glass);border:1px solid var(--border);backdrop-filter:blur(10px);box-shadow:var(--shadow);animation:stepsin .35s var(--ease)}
+@keyframes stepsin{from{opacity:0;margin-top:10px}to{opacity:1;margin-top:0}}
+.steps .row{display:flex;align-items:center;gap:6px}
+.steps .st{display:flex;align-items:center;gap:9px;padding:6px 12px 6px 6px;border-radius:999px;color:var(--faint);position:relative;transition:color .3s,background .3s}
+.steps .st + .st::before{content:"";position:absolute;left:-6px;top:50%;width:6px;height:2px;background:var(--border)}
+.steps .ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--bg);border:1px solid var(--border);transition:.3s}
+.steps .ic .i{width:15px;height:15px}
+.steps .tx{display:flex;flex-direction:column;line-height:1.15}
+.steps .tx b{font-weight:600;font-size:13px}
+.steps .tx small{font-size:11px;opacity:.8}
+.steps .st.done{color:var(--ok)}
+.steps .st.done .ic{background:color-mix(in srgb,var(--ok) 12%,var(--panel));border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+.steps .st.now{color:var(--text);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.steps .st.now .ic{background:var(--accent);border-color:var(--accent);color:#fff;animation:beat 1.4s ease-in-out infinite}
+.steps .st.now small{color:var(--accent-2)}
+@keyframes beat{0%,100%{box-shadow:0 0 0 0 rgba(0,71,255,.35)}50%{box-shadow:0 0 0 8px rgba(0,71,255,0)}}
+.steps.small .st{padding:2px 10px 2px 3px}.steps.small .ic{width:24px;height:24px}.steps.small .tx small{display:none}.steps.small .tx b{font-size:12px}
+.steps.small .st:not(.now):not(.done){display:none}
+.steps .sub{margin-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;color:var(--muted)}
+.steps .sub .g{color:var(--accent);width:14px;text-align:center}
+.steps .sub .t{font:11.5px var(--mono);color:var(--faint)}
+
+/* the lens: where you clicked, while the next picture is made */
+.lens{position:absolute;width:var(--s);height:var(--s);margin:calc(var(--s) / -2) 0 0 calc(var(--s) / -2);border-radius:50%;z-index:2;pointer-events:none;
+  border:2px solid color-mix(in srgb,var(--accent) 70%,transparent);box-shadow:0 0 0 9999px rgba(243,246,252,.0),inset 0 0 40px color-mix(in srgb,var(--accent) 18%,transparent);
+  animation:lensin .9s var(--ease) both,lensbreath 2.4s ease-in-out .9s infinite}
+.lens::after{content:"";position:absolute;inset:-14px;border-radius:50%;border:1px dashed color-mix(in srgb,var(--accent) 45%,transparent);animation:spin 14s linear infinite}
+.lens.out{animation:lensout .45s ease forwards}
+@keyframes lensin{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes lensbreath{50%{transform:scale(1.06)}}
+@keyframes lensout{to{transform:scale(1.8);opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* chat: lighter, the narrator's words lead */
+aside{width:380px}
+.card{box-shadow:none;border-radius:16px}
+.lvl{transition:transform .18s var(--ease),border-color .15s}
+.lvl:hover{transform:translateY(-1px)}
+
+@media (prefers-reduced-motion:reduce){.lens,.lens::after,.steps .st.now .ic,.strip{animation:none!important}}
+@media (max-width:1100px){.settings .tbtn span:not(:first-of-type){display:none}.top .tbtn span{display:none}#player{width:min(520px,60%)}}
+/* first level: the start screen is still up, so the pipeline sits under it instead of over the search box */
+#vp:has(#start:not(.gone)) .steps.big{top:auto;bottom:22px;transform:translateX(-50%)}
+@media (max-width:700px){.strip{display:none}.settings .menu{right:-60px;width:min(300px,92vw)}#journey{left:12px;right:12px;bottom:12px}}
+
+/* start screen, minimal: the box is the way in; Gemini sorts explore vs experiment */
+#start.minimal h1{margin-bottom:26px}
+#start .depthsel{position:relative;display:flex;align-items:center;flex:none;border-left:1px solid var(--border);padding-left:6px}
+#start .depthsel select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font:500 13px var(--sans);color:var(--muted);padding:8px 24px 8px 8px;border-radius:10px;cursor:pointer;outline:0}
+#start .depthsel select:hover,#start .depthsel select:focus-visible{background:var(--hover);color:var(--text)}
+#start .depthsel .dd{position:absolute;right:6px;width:13px;height:13px;transform:rotate(90deg);color:var(--faint);pointer-events:none}
+#start.minimal .examples{margin-top:22px;gap:10px}
+#start .chip.lab{display:inline-flex;align-items:center;gap:6px}
+#start .chip.lab .i{width:14px;height:14px}
+#start .continue{margin-top:30px;display:flex;align-items:center;gap:14px;font-size:13.5px;color:rgba(255,255,255,.8)}
+#start .continue button{border:0;background:transparent;color:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:999px;transition:background .15s,color .15s}
+#start .continue button:hover{background:rgba(255,255,255,.14);color:#fff}
+#start .continue b{color:#fff;font-weight:600;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#start .continue small{color:rgba(255,255,255,.6)}
+#start .continue .i{width:15px;height:15px}
+#start .continue .all{border:1px solid rgba(255,255,255,.3)}

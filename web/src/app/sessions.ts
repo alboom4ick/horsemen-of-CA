@@ -39,8 +39,8 @@ export async function beginSession() {
 }
 
 function kindOf(s: ReturnType<typeof get>): SessionKind {
-  const first = s.order.map(id => s.nodes[id]).find(n => n && !n.parent && n.via !== "out") ?? s.nodes[s.order[0]];
-  return first?.via === "experiment" ? "experiment" : "explore";
+  // a chat that ever ran a simulation is an experiment, whichever way it started
+  return s.order.some(id => s.nodes[id]?.via === "experiment" || !!s.nodes[id]?.sim) ? "experiment" : "explore";
 }
 
 /** Only finished levels are stored; a level still being drawn is dropped (it can be asked for again). */

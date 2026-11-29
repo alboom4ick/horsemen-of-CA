@@ -4,10 +4,25 @@ import {useStore} from "../store/store";
 
 function fmtT(sec: number) { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); }
 
-/** Subtitles of the narrator: a new sentence softly rises in. */
+/** Subtitles of the narrator: a new sentence softly rises in, and the word being spoken lights up (karaoke).
+    Words are lit straight from the narrator's frames, so there is no React re-render per word. */
 export function Subtitles() {
   const sub = useStore(s => s.sub);
-  return <div id="subs" className={sub ? "" : "off"}><span key={sub?.n} className={sub ? "in" : ""}>{sub?.text}</span></div>;
+  const line = useRef<HTMLSpanElement>(null);
+  const words = sub ? sub.text.split(" ") : [];
+  useEffect(() => onFrame(f => {
+    const el = line.current; if (!el || !sub || f.chunk !== sub.text) return;
+    let acc = 0;
+    el.querySelectorAll<HTMLElement>("i").forEach((w, k) => {
+      const start = acc; acc += words[k].length + 1;
+      w.className = f.local >= acc ? "said" : f.local >= start ? "now" : "";
+    });
+  }), [sub]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div id="subs" className={sub ? "" : "off"}>
+      <span key={sub?.n} ref={line} className={sub ? "in" : ""}>{words.map((w, k) => <i key={k}>{w + (k < words.length - 1 ? " " : "")}</i>)}</span>
+    </div>
+  );
 }
 
 /** Narrator player: play/pause, previous/next sentence, seek bar with sentence marks, time, speed.

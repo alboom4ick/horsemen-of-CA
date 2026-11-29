@@ -3,7 +3,7 @@ import type {LevelNode} from "../lib/types";
 
 // heavy modules (DOM, audio, LIVE engine, IndexedDB) are mocked; the store and the guard are real
 const m = vi.hoisted(() => ({
-  api: {level: vi.fn(), options: vi.fn(), draw: vi.fn(), verify: vi.fn(), tts: vi.fn()},
+  api: {level: vi.fn(), options: vi.fn(), draw: vi.fn(), verify: vi.fn(), tts: vi.fn(), intent: vi.fn(async () => ({kind: "explore", idea: ""}))},
   live: {on: false, plan: false},
 }));
 vi.mock("../lib/api", () => ({api: m.api}));
@@ -100,6 +100,18 @@ describe("send() routing", () => {
     expect(beginSession).toHaveBeenCalled();
     expect(useStore.getState().topic).toBe("the human eye");
     expect(m.api.level).toHaveBeenCalledWith(expect.objectContaining({topic: "the human eye", action: {type: "start", value: "the human eye"}}));
+  });
+  it("words Gemini reads as an experiment start the experiment, with the learner's own words", async () => {
+    m.api.intent.mockResolvedValueOnce({kind: "experiment", idea: "a car moving through air"});
+    send("how does air resistance slow a car"); await flush();
+    expect(goExperiment).toHaveBeenCalledWith("a car moving through air", "how does air resistance slow a car");
+    expect(m.api.level).not.toHaveBeenCalled();
+  });
+  it("if Gemini cannot sort the words, they are explored as before", async () => {
+    m.api.intent.mockRejectedValueOnce(new Error("offline"));
+    m.api.level.mockReturnValue(new Promise(() => {}));
+    send("the human eye"); await flush();
+    expect(m.api.level).toHaveBeenCalledWith(expect.objectContaining({action: {type: "start", value: "the human eye"}}));
   });
   it("the experiment prefix designs an experiment, even before a topic", () => {
     send("experiment: a pendulum");

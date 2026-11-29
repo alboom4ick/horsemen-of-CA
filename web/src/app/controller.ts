@@ -216,9 +216,18 @@ async function goWider(rootId: string, value: string) {
 
 /* ---------- topics, input routing, restart ---------- */
 /** A new topic is a new chat; the one on screen stays in the history. */
-export async function startTopic(topic: string) {
+let reading = false;
+/** A new chat from the learner's own words. Gemini first decides whether they want to explore a topic or run an
+    experiment; experiments go the same way as the 🧪 buttons. `known` skips that for the ready-made examples. */
+export async function startTopic(topic: string, known?: "explore") {
   topic = topic.trim(); if (!topic) return;
-  if (get().busy) return toast("Still drawing…");
+  if (get().busy || reading) return toast("Still drawing…");
+  if (!known && !get().topic) {
+    reading = true; status("Reading your request…");
+    const intent = await Promise.resolve().then(() => api.intent(topic)).catch(() => ({kind: "explore" as const, idea: ""}));
+    reading = false; status(null);
+    if (intent.kind === "experiment") return goExperiment(intent.idea || topic, topic);
+  }
   stopLive();
   await beginSession();
   set({topic, nodes: {}, order: [], cur: null, messages: [], historyOpen: false});

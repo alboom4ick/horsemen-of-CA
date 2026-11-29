@@ -161,7 +161,11 @@ never the person's name.
   [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`, subdomains included)
   show the university's name; other work domains show the domain. Free mail providers are refused.
 - Keys in `.env`: `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_BRAND`; optional `VONAGE_CODE_LENGTH` (6),
-  `VERIFY_MAX_PER_HOUR` (3 codes per address per hour), `VONAGE_VERIFY_URL`.
+  `VONAGE_VERIFY_URL`. Code emails are limited in storage (all instances agree): `VERIFY_MAX_PER_HOUR` (3 per
+  mailbox per hour, `+tags` count as the same mailbox), `VERIFY_MAX_PER_IP` (5 per client per hour),
+  `VERIFY_MAX_PER_DOMAIN` (20 per domain per hour) and `VERIFY_MAX_PER_DAY` (200 for the whole server; then 503).
+  Five wrong codes end a request. Disposable inboxes (`data/disposable_domains.txt`, CC0) are refused like free mail.
+- An address revoked with `verification.py reject` stays revoked: a new code answers "This address can't be verified."
 - Records live in `deepzoom_data/verifications.json` (git-ignored: it holds emails). The browser keeps only an opaque
   token; the server stores its hash and is the only judge of who is verified.
 - No admin step is needed. Optional: `python3 verification.py reject <id>` revokes a badge; `approve <id> <name>` sets a nicer institution name.
@@ -211,7 +215,12 @@ deploys, and sets `ALLOWED_HOSTS` to the service's host (the Host/Origin guard r
 gcloud auth login && gcloud config set project berlinhack26ber-4184
 PRINT_ONLY=1 deploy/gcp.sh      # show the commands without running them
 deploy/gcp.sh                   # deploy; prints the service URL
+UPDATE_SECRETS=1 deploy/gcp.sh  # rotate keys: add a new version of each existing secret from .env, then deploy
 ```
+
+Secrets that already exist are left alone unless `UPDATE_SECRETS=1`; then each gets a new version from the
+environment or `.env` (values travel by pipe only, never printed, not even under `bash -x`) and the deploy picks it
+up (`:latest`). `SECRET_PREFIX` is a test hook and is refused unless `PRINT_ONLY=1`.
 
 Overrides (env): `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow), `BUCKET`, `REPO`, `RUN_SA` (the runtime
 service account; default is the project's compute account), `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA` (more host names,

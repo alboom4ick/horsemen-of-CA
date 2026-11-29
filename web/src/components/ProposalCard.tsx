@@ -1,12 +1,13 @@
-import {useEffect, useState} from "react";
+import {useEffect, useMemo, useState} from "react";
 import {approveProposal, proposeExplainer} from "../live/liveController";
-import {canBuild, leaveOut, removeItem, type SkeletonList} from "../live/proposal";
+import {canBuild, leaveOut, normalizeSkeleton, removeItem, type SkeletonList} from "../live/proposal";
 import type {ExplainerSkeleton, SkeletonItem} from "../lib/types";
 import {setDepth, toast, useStore} from "../store/store";
 import {DEPTHS, depthLabel} from "./DepthSwitch";
 
 /** Gemini's plan for the explainer: the learner trims it, then builds it. */
-export function ProposalCard({nodeId, skeleton, built}: {nodeId: string; skeleton: ExplainerSkeleton; built?: boolean}) {
+export function ProposalCard({nodeId, skeleton: raw, built}: {nodeId: string; skeleton: ExplainerSkeleton; built?: boolean}) {
+  const skeleton = useMemo(() => normalizeSkeleton(raw), [raw]);   // a malformed (or old autosaved) skeleton must not crash
   const [sk, setSk] = useState(skeleton);
   const [menu, setMenu] = useState(false);
   useEffect(() => setSk(skeleton), [skeleton]);

@@ -6,6 +6,7 @@ import type {Direction} from "../lib/types";
 import {msgUser, toast, useStore, type Msg} from "../store/store";
 import {Icon} from "./Icon";
 import {History} from "./History";
+import {ErrorBoundary} from "./ErrorBoundary";
 import {ProposalCard} from "./ProposalCard";
 
 const QUICK: [string, string][] = [["zoom in", "zoom in"], ["zoom out", "zoom out"], ["⚡ bring it to life", "bring it to life"], ["🧪 experiments", "experiments"], ["why is this important?", "Why is this important?"]];
@@ -24,7 +25,7 @@ export function Chat() {
           {histOpen ? <>← Back to chat</> : <><Icon name="journey" />Chats {nChats > 0 && <small>{nChats}</small>}</>}
         </button>
       </div>
-      {histOpen ? <History /> : <div id="msgs" ref={box}>{messages.map(m => <Message key={m.id} m={m} />)}</div>}
+      {histOpen ? <History /> : <div id="msgs" ref={box}>{messages.map(m => <ErrorBoundary key={m.id} what="message"><Message m={m} /></ErrorBoundary>)}</div>}
       <div className="qhelp">{QUICK.map(([label, q]) => <button key={q} onClick={() => send(q)}>{label}</button>)}</div>
       <Composer />
     </aside>

@@ -9,6 +9,7 @@ import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/sta
 import {navigate, verify} from "../app/controller";
 import {beginSession} from "../app/sessions";
 import {indexParts, type PartIndex} from "./indexParts";
+import {compileRequest, lockedNote, needsVectorParts} from "./proposal";
 import type {ExplainerSkeleton, LevelNode, SimSpec} from "../lib/types";
 import {clearVisuals, dragEnd, dragMove, dragStart, frame, LIVE, liveDom, loadSpec, setPlaying} from "./engine";
 
@@ -29,7 +30,7 @@ export async function bringToLife(fresh = false) {
   if (!n.sim || fresh) return proposeExplainer();
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg);
-  if (!idx.list.length) { msgErr("This picture has no separate vector parts to animate. Try a diagram."); return; }
+  if (!idx.list.length && needsVectorParts(n)) { msgErr("This picture has no separate vector parts to animate. Try a diagram."); return; }
   startLive(n, svg, idx, n.sim);
 }
 
@@ -40,7 +41,6 @@ export async function proposeExplainer() {
   if (get().busy || get().live.loading) return toast("Still working…");
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg);
-  if (!idx.list.length) { msgErr("This picture has no separate vector parts to animate. Try a diagram."); return; }
   if (LIVE.on) stopLive();
   setLive({loading: true}); status("Gemini is planning the explainer…"); const typing = msgTyping();
   try {
@@ -59,14 +59,13 @@ export async function approveProposal(nodeId: string, skeleton: ExplainerSkeleto
   if (get().cur !== nodeId) return toast("Go back to “" + n.title + "” to build it");
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg);
-  if (!idx.list.length) { msgErr("This picture has no separate vector parts to animate. Try a diagram."); return; }
   if (LIVE.on) stopLive();
   setLive({loading: true}); status("Gemini is building the explainer…"); const typing = msgTyping();
   let sim: SimSpec;
   try {
     const png = await toPng(n.svg).catch(() => "");
-    const r = await api.explainerCompile({topic: get().topic, title: n.title, narration: n.narration, skeleton, parts: idx.summary,
-                                          viewBox: svg.getAttribute("viewBox"), png, key: n.drawn || n.picture_prompt});
+    const r = await api.explainerCompile(compileRequest(n, skeleton, {topic: get().topic, parts: idx.summary,
+                                                                       viewBox: svg.getAttribute("viewBox"), png}));
     sim = r.sim;
     patchNode(nodeId, {skeleton, explainer: r.explainer, sim});
     removeMsg(typing);
@@ -115,7 +114,7 @@ export async function whatIf(question: string) {
     const r = await api.whatif({topic: get().topic, title: n.title, question, spec: live, parts: LIVE.idx!.list.map(P => P.key), values,
                                 locked: !!n.explainer});
     replaceMsg(typing, {t: "whatif", text: r.say});
-    if (r.needs_approval?.length) msgNote("This needs new parts of the model: " + r.needs_approval.join(", ") + ". Rebuild the explainer to add them.");
+    if (r.needs_approval?.length) msgNote(lockedNote(r.needs_approval));
     if (LIVE.on && liveNodeId === id) { patchNode(id!, {sim: r.spec}); loadSpec(r.spec, {keep: !r.restart, state: r.state}); setPlaying(true); }
     narrate(r.say);
   } catch (e) { removeMsg(typing); msgErr("Could not change the experiment: " + (e as Error).message); }

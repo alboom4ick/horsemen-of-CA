@@ -2,6 +2,7 @@ import {msgUser, useStore} from "../store/store";
 import {bringToLife, whatIf} from "../live/liveController";
 import {applyPreset, LIVE, liveDom, registerPlot, resetAll, restartRun, setParam, setPlaying, setSpeed, stepOnce} from "../live/engine";
 import {fmt} from "../lib/util";
+import {REBUILD_LABEL} from "../live/proposal";
 import {Icon} from "./Icon";
 import type {LiveParamUi} from "../store/store";
 
@@ -103,7 +104,7 @@ export function LivePanel() {
           {ui.whatIf.map(w => <button key={w} onClick={() => { msgUser(w); whatIf(w); }}>{w}</button>)}
         </div>
         <div className="lv-foot">
-          <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ Rebuild model</button>
+          <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ {REBUILD_LABEL}</button>
           <button className="mini" title="Sliders back to the original values" onClick={resetAll}>Reset all</button>
         </div>
       </div>

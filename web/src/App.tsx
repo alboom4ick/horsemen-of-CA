@@ -7,6 +7,7 @@ import {LIVE, setPlaying} from "./live/engine";
 import {stopLive} from "./live/liveController";
 import {useStore} from "./store/store";
 import {Chat} from "./components/Chat";
+import {ErrorBoundary} from "./components/ErrorBoundary";
 import {Journey} from "./components/Journey";
 import {Stage} from "./components/Stage";
 import {TopBar} from "./components/TopBar";
@@ -29,7 +30,7 @@ export function App() {
         <Stage />
         <Journey />
       </section>
-      <Chat />
+      <ErrorBoundary what="chat"><Chat /></ErrorBoundary>
       <Toast />
     </>
   );

@@ -158,6 +158,27 @@ class Http(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertEqual(self.get("/classic", headers={"Host": host})[0], 200)
 
+    def test_allowed_hosts_admits_the_deployed_name(self):   # Cloud Run: ALLOWED_HOSTS=<service domain>
+        echo = mock.patch.dict(deepzoom.ROUTES, {"/api/level": lambda req: {"ok": True}})
+        with echo, mock.patch.dict(os.environ, {"ALLOWED_HOSTS": "wonder.example, other.example."}):
+            for host in ("wonder.example", "WONDER.example:443", "other.example"):
+                with self.subTest(host=host):
+                    self.assertEqual(self.get("/classic", headers={"Host": host})[0], 200)
+            hs = {"Host": "wonder.example", "Origin": "https://wonder.example"}
+            self.assertEqual(self.post("/api/level", {}, headers=hs)[0], 200)
+            self.assertEqual(self.post("/api/level", {}, headers={**hs, "Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.get("/classic", headers={"Host": "evil.example"})[0], 403)
+            self.assertEqual(self.get("/classic", headers={"Host": "sub.wonder.example"})[0], 403)
+        self.assertEqual(self.get("/classic", headers={"Host": "wonder.example"})[0], 403)   # unset again: local only
+
+    def test_spa_routes_serve_the_app_with_its_csp(self):   # /w/<id> (shared wonderflow) and /verified
+        for path in ("/w/abc123", "/w/abc_DEF-9/", "/verified"):
+            with self.subTest(path=path):
+                st, hs, body = self.get(path)
+                self.assertEqual((st, body), (200, b"<!doctype html><title>react app</title>"))
+                self.assertIn("script-src 'self'", hs["content-security-policy"])
+        self.assertEqual(self.get("/w/../secret.txt")[0], 404)
+
     def test_missing_host_is_refused(self):
         self.assertEqual(self.get("/classic", skip_host=True)[0], 403)
 
@@ -301,6 +322,27 @@ class Http(unittest.TestCase):
             self.assertTrue(deepzoom.rate_ok("5.6.7.8"))   # per address
             now[0] = 1061.0                                 # the window has passed
             self.assertTrue(deepzoom.rate_ok("1.2.3.4"))
+
+    def test_rate_ok_forgets_idle_clients(self):
+        now = [1000.0]
+        clock = SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep)
+        with mock.patch.dict(deepzoom.RATE, {"limit": 2, "window": 60.0}), mock.patch.object(deepzoom, "time", clock):
+            for i in range(50):
+                deepzoom.rate_ok(f"10.0.0.{i}")
+            now[0] = 1000.0 + 61
+            deepzoom.rate_ok("10.1.1.1")
+            self.assertEqual(set(deepzoom.RATE["hits"]), {"10.1.1.1"})
+
+    def test_rate_ok_keys_ipv6_by_slash_64(self):
+        with mock.patch.dict(deepzoom.RATE, {"limit": 2, "window": 60.0}):
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:2::1"))
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:2:ffff::9"))
+            self.assertFalse(deepzoom.rate_ok("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))   # same /64
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:3::1"))                       # next /64
+        self.assertEqual(deepzoom.ip_key("2001:db8:1:2::1"), "2001:db8:1:2::/64")
+        self.assertEqual(deepzoom.ip_key("1.2.3.4"), "1.2.3.4")
+        self.assertEqual(deepzoom.ip_key("::ffff:1.2.3.4"), "1.2.3.4")
+        self.assertEqual(deepzoom.ip_key("not an ip"), "not an ip")
 
 
 if __name__ == "__main__":

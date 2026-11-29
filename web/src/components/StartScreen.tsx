@@ -54,6 +54,7 @@ export function StartScreen() {
           <button className="all" onClick={() => useStore.setState({historyOpen: true})}>All chats <Icon name="arrowRight" /></button>
         </div>
       )}
+      <a className="verified-link" href="/verified">✔ Verified wonderflows by educators</a>
     </div>
   );
 }

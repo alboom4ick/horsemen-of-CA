@@ -3,6 +3,7 @@ import {api} from "../lib/api";
 import {toPng} from "../lib/util";
 import {
   addMsg, addNode, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode, replaceMsg, setChild, status, titles, lensOf, toast, useStore,
+  blockedReadOnly,
 } from "../store/store";
 import {narrate, stopSpeak} from "../engine/narrator";
 import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/stage";
@@ -57,6 +58,7 @@ export async function proposeExplainer() {
   const n = node(get().cur);
   if (!n?.svg) return toast("Pick a topic first");
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   if (LIVE.on) stopLive();   // first: a running picture carries the engine's transforms, which must not be indexed as the drawn pose
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg), want = n.want ? n.want.slice(0, 300) : undefined;
@@ -79,6 +81,7 @@ export async function proposeExplainer() {
 export async function approveProposal(nodeId: string, skeleton: ExplainerSkeleton, msgId?: number) {
   const n = node(nodeId); if (!n?.svg) return;
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   if (get().cur !== nodeId) return toast("Go back to “" + n.title + "” to build it");
   if (!canBuild(skeleton)) return toast("Keep at least one object and one process");
   if (LIVE.on) stopLive();   // before indexing (see proposeExplainer)
@@ -140,6 +143,7 @@ export function stopLive() {
 
 /** "what if…": Gemini changes the running experiment. */
 export async function whatIf(question: string) {
+  if (blockedReadOnly()) return;
   const id = liveNodeId, n = node(id); if (!n || !n.sim || get().live.loading) return toast("Still working…");
   const ok = alive();
   setLive({loading: true}); status("Thinking about “what if”…"); const typing = msgTyping();
@@ -169,6 +173,7 @@ export async function whatIf(question: string) {
 export async function goExperiment(idea: string, said?: string) {
   idea = idea.trim(); if (!idea) return;
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   if (LIVE.on) stopLive();
   if (!get().topic) {   // an experiment from the start screen is a chat of its own
     await beginSession();
@@ -209,6 +214,7 @@ export async function goExperiment(idea: string, said?: string) {
 
 export async function askExperiments() {
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   const n = node(get().cur), typing = msgTyping(), ok = alive();
   let opts;
   try { opts = (await api.experiments({topic: get().topic || "", path: titles(n), lens: lensOf(n)})).options; }

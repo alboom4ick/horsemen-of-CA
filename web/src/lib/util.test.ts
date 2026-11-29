@@ -1,6 +1,8 @@
 import {describe, expect, it} from "vitest";
 import {norm, sameLabel, scopeIds} from "./util";
 
+const SVG = '<svg><defs><clipPath id="c"><rect/></clipPath></defs><g id="a" clip-path="url(#c)"><use href="#a"/></g></svg>';
+
 describe("scopeIds", () => {
   it("prefixes ids and the local references to them", () => {
     const s = `<svg><defs><linearGradient id="g1"/><clipPath id="c"/></defs><rect fill="url(#g1)" clip-path="url('#c')"/><use href="#g1"/><use xlink:href="#c"/></svg>`;
@@ -22,6 +24,21 @@ describe("scopeIds", () => {
   it("returns the string unchanged when there are no ids", () => {
     const s = `<svg><rect fill="url(#x)"/></svg>`;
     expect(scopeIds(s, "p_")).toBe(s);
+  });
+  it("prefixes ids and their references (nested defs)", () => {
+    const out = scopeIds(SVG, "zn1_");
+    expect(out).toContain('id="zn1_a"');
+    expect(out).toContain('id="zn1_c"');
+    expect(out).toContain("url(#zn1_c)");
+    expect(out).toContain('href="#zn1_a"');
+  });
+  it("never splices markup from the prefix into attributes", () => {
+    const evil = 'z"><img src=x onerror=1>_';
+    const out = scopeIds(SVG, evil);
+    expect(out).not.toContain('"><img src=x onerror=1>');
+    expect(out).not.toContain("<img");
+    expect(out).not.toMatch(/id="[^"]*[<>\s=][^"]*"/);
+    expect(out).toMatch(/id="[A-Za-z0-9_-]+a"/);
   });
 });
 

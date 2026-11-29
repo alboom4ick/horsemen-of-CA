@@ -5,8 +5,8 @@ import {api} from "../lib/api";
 import type {Action, Direction, LevelNode} from "../lib/types";
 import {sameLabel, toPng} from "../lib/util";
 import {
-  addMsg, addNode, chain, isAncestor, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode,
-  replaceMsg, setChild, status, titles, lensOf, toast, useStore,
+  addMsg, addNode, blockedReadOnly, chain, isAncestor, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode,
+  readOnly, replaceMsg, setChild, status, titles, lensOf, toast, useStore,
 } from "../store/store";
 import {narrate, prepareVoice, stopSpeak} from "../engine/narrator";
 import {clearLayers, holdZoom, holdZoomOut, releaseZoom, reveal, revealOut, stageHooks, swapPicture} from "../engine/stage";
@@ -42,6 +42,7 @@ export async function go(action: Action, rect?: DOMRect | null) {
   if (action.type === "part" && parent?.childId && node(parent.childId) && sameLabel(action.value, parent.childLabel)) {
     const back = parent.childId; holdZoom(rect); setTimeout(() => ok() && navigate(back), 700); return;
   }
+  if (blockedReadOnly()) return;           // shared view: only the levels that were published
   set({busy: true}); stopSpeak();
   if (parent) holdZoom(rect);
   // the node appears in the journey map at once and is tracked: planning -> drawing -> done
@@ -77,7 +78,8 @@ export async function go(action: Action, rect?: DOMRect | null) {
 
 export function clickPart(label: string, rect?: DOMRect | null) {
   if (get().busy) return toast("Still drawing the last picture…");   // before the bubble, so nothing looks sent and is dropped
-  msgUser("🔍 " + label); go({type: "part", value: label}, rect);
+  if (!get().shared) msgUser("🔍 " + label);
+  go({type: "part", value: label}, rect);
 }
 
 /** "zoom in": every level has exactly 3 fixed directions, made once together with the level. */
@@ -85,6 +87,7 @@ export async function askOptions() {
   const n = node(get().cur);
   if (!n) return toast("Pick a topic first");
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   let dirs = n.directions;
   if (!dirs?.length) {   // older answer without directions: ask once, then keep them
     const ok = alive(), typing = msgTyping();
@@ -99,7 +102,8 @@ export function optionValue(o: Direction) { return o.title + (o.teaser ? " — "
 export function pickOption(nodeId: string, o: Direction) {
   if (get().cur !== nodeId) return toast("These directions belong to " + (node(nodeId)?.title ?? "another level"));
   if (get().busy) return toast("Still drawing the last picture…");
-  msgUser("→ " + o.title); go({type: "option", value: optionValue(o)});
+  if (!get().shared) msgUser("→ " + o.title);
+  go({type: "option", value: optionValue(o)});
 }
 
 /* ---------- Gemini fact-checks every picture ---------- */
@@ -115,6 +119,7 @@ async function checkPicture(id: string, ok: () => boolean, shown?: string, repla
 }
 /** When Espresso invented something useless, try simpler requests for the same subject and keep the best-scoring picture. */
 export async function verify(id: string) {
+  if (readOnly()) return;   // the shared view shows the published pictures as they are: no checks, no redraws
   const ok = alive();   // the check runs in the background: the learner may switch chats meanwhile
   await checkPicture(id, ok);
   if (!ok()) return;
@@ -162,6 +167,7 @@ export function zoomOut() {
 }
 async function askWider(id: string) {
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   let n = node(id); if (!n) return;
   if (!n.wider?.length) {
     const ok = alive(), typing = msgTyping();
@@ -179,10 +185,12 @@ export function pickWider(rootId: string, o: Direction) {
   const root = node(rootId); if (!root) return;
   if (get().cur !== rootId || root.parent) { if (root.parent) navigate(root.parent); else toast("These belong to " + root.title); return; }
   if (get().busy) return toast("Still drawing the last picture…");
+  if (blockedReadOnly()) return;
   msgUser("↖ " + o.title); goWider(rootId, optionValue(o));
 }
 async function goWider(rootId: string, value: string) {
   if (get().busy) return toast("Still drawing the last picture…");
+  if (blockedReadOnly()) return;
   set({busy: true}); stopSpeak(); holdZoomOut();
   const root = node(rootId)!, ok = alive();
   // the bigger picture becomes the new root of the journey; the old root hangs under it
@@ -222,6 +230,7 @@ let reading = false;
 export async function startTopic(topic: string, known?: "explore") {
   topic = topic.trim(); if (!topic) return;
   if (get().busy || reading) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   if (!known && !get().topic) {
     reading = true; status("Reading your request…");
     const intent = await Promise.resolve().then(() => api.intent(topic)).catch(() => ({kind: "explore" as const, idea: ""}));
@@ -245,6 +254,7 @@ const BUILD = /^\s*(build it|build|yes|ok|okay|go ahead)\s*[.!]?\s*$/i;   // onl
 /** Everything typed or spoken in the chat goes through here. Returns false when it was not taken (the composer keeps the text). */
 export function send(text: string): boolean {
   text = text.trim(); if (!text) return false;
+  if (blockedReadOnly()) return false;   // shared view: nothing new is generated until it is forked
   // "stop" silences the narration or leaves LIVE; it never starts anything, and it works while a picture is drawing
   if (STOP.test(text)) { msgUser(text); if (isLiveOn()) stopLive(); else stopSpeak(); return true; }
   // refuse before the bubble: a message shown as sent must get an answer
@@ -271,11 +281,12 @@ export function send(text: string): boolean {
 
 /** "New topic": the current chat is kept in the history, the start screen comes back. Works even while a picture is drawing. */
 export async function restart() {
+  if (get().shared) { location.assign("/"); return; }   // leave the shared view (a fresh load keeps the history)
   leaveChat();
   await flushSave();
   leaveChat();   // again: an action started during that write took the old chat's guard and would otherwise keep `busy` forever
   stopLive(); stopSpeak(); clearLayers();
-  set({sessionId: null, topic: null, cur: null, nodes: {}, order: [], messages: [], started: false, historyOpen: false});
+  set({sessionId: null, topic: null, cur: null, nodes: {}, order: [], messages: [], started: false, historyOpen: false, forkedFrom: null});
   welcome();
 }
 export function welcome() { msgNote("Pick a topic to start. I’ll draw it, tell its story, and you decide where to zoom next."); }

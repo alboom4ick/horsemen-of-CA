@@ -151,6 +151,25 @@ Keys never reach the browser (and are scrubbed from error messages). The server 
 `localhost`. `/api/*` has request size limits and a rate limit; Espresso SVG is sanitized on the server and again in the
 browser before it is shown, and the React page is served with a Content-Security-Policy.
 
+### Educator verification
+
+Professors and experts click **Verify as educator**, enter their work or institutional email and type the code
+Vonage Verify sends to it. Study flows they make then show `✔ Verified · <institution>` — the institution only,
+never the person's name.
+
+- Any work or institutional address is verified as soon as its code is confirmed. University domains (open
+  [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`, subdomains included)
+  show the university's name; other work domains show the domain. Free mail providers are refused.
+- Keys in `.env`: `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_BRAND`; optional `VONAGE_CODE_LENGTH` (6),
+  `VONAGE_VERIFY_URL`. Code emails are limited in storage (all instances agree): `VERIFY_MAX_PER_HOUR` (3 per
+  mailbox per hour, `+tags` count as the same mailbox), `VERIFY_MAX_PER_IP` (5 per client per hour),
+  `VERIFY_MAX_PER_DOMAIN` (20 per domain per hour) and `VERIFY_MAX_PER_DAY` (200 for the whole server; then 503).
+  Five wrong codes end a request. Disposable inboxes (`data/disposable_domains.txt`, CC0) are refused like free mail.
+- An address revoked with `verification.py reject` stays revoked: a new code answers "This address can't be verified."
+- Records live in `deepzoom_data/verifications.json` (git-ignored: it holds emails). The browser keeps only an opaque
+  token; the server stores its hash and is the only judge of who is verified.
+- No admin step is needed. Optional: `python3 verification.py reject <id>` revokes a badge; `approve <id> <name>` sets a nicer institution name.
+
 ## Frontend: React + TypeScript (`web/`)
 
 **Brand.** wonderflow is blue (`#0047FF`) and white; the logo, wordmark and the liquid-glass start-screen background
@@ -184,6 +203,29 @@ Where things are:
 | `web/src/styles/` | CSS, carried over from the original page; `responsive.css` stacks picture and chat on phones and gives LIVE most of the screen |
 
 To work in parallel without conflicts: one feature per short branch from `main`, `git pull` before you start.
+
+## Deploy (GCP)
+
+Cloud Run + Firestore + Cloud Storage. `deploy/gcp.sh` is idempotent: it enables the APIs, creates the bucket, the
+Artifact Registry repo and the Secret Manager secrets (from `.env`, only when missing; values are never printed),
+creates the Firestore indexes, builds the image (`Dockerfile`; `fonts/`, `.env`, caches and tests are not uploaded),
+deploys, and sets `ALLOWED_HOSTS` to the service's host (the Host/Origin guard rejects other names).
+
+```bash
+gcloud auth login && gcloud config set project berlinhack26ber-4184
+PRINT_ONLY=1 deploy/gcp.sh      # show the commands without running them
+deploy/gcp.sh                   # deploy; prints the service URL
+UPDATE_SECRETS=1 deploy/gcp.sh  # rotate keys: add a new version of each existing secret from .env, then deploy
+```
+
+Secrets that already exist are left alone unless `UPDATE_SECRETS=1`; then each gets a new version from the
+environment or `.env` (values travel by pipe only, never printed, not even under `bash -x`) and the deploy picks it
+up (`:latest`). `SECRET_PREFIX` is a test hook and is refused unless `PRINT_ONLY=1`.
+
+Overrides (env): `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow), `BUCKET`, `REPO`, `RUN_SA` (the runtime
+service account; default is the project's compute account), `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA` (more host names,
+comma-separated, e.g. a custom domain), `TAG` (image tag, default the git short sha). Gradium and Tavily are not
+configured in the cloud (browser voice, model-only facts).
 
 ## Other tools
 

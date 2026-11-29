@@ -9,6 +9,7 @@ import {Player, Subtitles} from "./Player";
 import {StartScreen} from "./StartScreen";
 import {Filmstrip} from "./Filmstrip";
 import {StatusPill} from "./StatusPill";
+import {SharedNotice} from "./SharedBanner";
 
 /** The picture viewport. Picture layers are added and animated by engine/stage.ts inside `.layers`. */
 export function Stage() {
@@ -16,13 +17,15 @@ export function Stage() {
   useEffect(() => { dom.vp = vp.current; dom.layers = layers.current; dom.tip = tip.current; }, []);
   const liveOn = useStore(s => s.live.on);
   const cur = useStore(s => s.cur);
+  const shared = useStore(s => !!s.shared);
+  const hasSim = useStore(s => !!(s.cur && s.nodes[s.cur]?.sim));   // shared view: LIVE runs only a model that was published
   return (
     <div id="vp" ref={vp} className={liveOn ? "live" : ""}>
       <div className="layers" ref={layers} style={{position: "absolute", inset: 0}} />
-      <StartScreen />
+      {shared ? <SharedNotice /> : <StartScreen />}
       <StatusPill />
       <div className="stagebtns">
-        <button className={"tbtn life" + (liveOn ? " on" : "")} hidden={!cur} title="Turn this picture into a running simulation" onClick={() => bringToLife()}>
+        <button className={"tbtn life" + (liveOn ? " on" : "")} hidden={!cur || (shared && !hasSim && !liveOn)} title="Turn this picture into a running simulation" onClick={() => bringToLife()}>
           ⚡<span>{liveOn ? "Exit live" : "Bring it to life"}</span>
         </button>
         <button className="tbtn ic" hidden={!cur || liveOn} title="Replay narration" aria-label="Replay narration" onClick={replay}><Icon name="replay" /></button>

@@ -1,8 +1,15 @@
 // Typed client for the Python API (deepzoom.py). Every call is a JSON POST; errors carry the server's message.
 import type {
-  Action, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
+  Action, GalleryPage, PublishedFlow, PublishRequest, PublishResponse, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
   WhatIfResponse,
 } from "./types";
+import type {Educator} from "./educator";
+
+/** An error answer from the server: its message plus the HTTP status (400 bad input, 403 not yours, 413 too big, 429 slow down). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
 
 // A hung upstream call must not hold `busy` (which blocks every other action) for many minutes. Just above the server's
 // own worst case: one Gemini call is up to ~120 s, /api/draw has a ~150 s deadline, and propose/compile/what-if/simulate
@@ -25,7 +32,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal: ac.signal});
     const d = await r.json().catch(() => ({error: r.statusText}));
     if (ac.signal.aborted) throw new Error("aborted");   // aborted while reading the body (the json catch above hides it)
-    if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+    if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
     return d as T;
   } catch (e) {
     if (left.aborted) return new Promise<T>(() => {});
@@ -51,6 +58,35 @@ export const api = {
   experiments: (b: {topic: string; path: string[]; lens?: string}) => post<{options: ExperimentOption[]}>("/api/experiments", b),
   explainerPropose: (b: Record<string, unknown>) => post<{skeleton: ExplainerSkeleton}>("/api/explainer/propose", b),
   explainerCompile: (b: Record<string, unknown>) => post<{explainer: ExplainerSpec; sim: SimSpec}>("/api/explainer/compile", b),
+  educatorStart: (email: string) =>
+    post<{request: string; kind: "academic" | "work"; institution: string}>("/api/educator/start", {email}),
+  educatorCheck: (request: string, code: string) =>
+    post<Educator & {token: string}>("/api/educator/check", {request, code}),
+  /** null when the server does not know this token (forget it); throws when the server can't be asked (keep it). */
+  educatorMe: async (token: string): Promise<Educator | null> => {
+    const r = await fetch("/api/educator/me", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token})});
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return (await r.json()) as Educator;
+  },
+  publish: (b: PublishRequest) => post<PublishResponse>("/api/flows/publish", b),
+  unpublish: (id: string, publisher_key: string) => post<{ok: boolean}>("/api/flows/unpublish", {id, publisher_key}),
+  /** One page of the verified gallery (the server names the continuation `next`). */
+  gallery: async (query: string): Promise<GalleryPage> => {
+    const r = await fetch("/api/flows" + query);
+    const d = await r.json().catch(() => ({error: r.statusText}));
+    if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
+    if (!d || !Array.isArray(d.items)) throw new Error("The gallery answered with something unexpected.");
+    return d as GalleryPage;
+  },
+  /** A published wonderflow; null when it doesn't exist (or was unpublished). */
+  flow: async (id: string): Promise<PublishedFlow | null> => {
+    const r = await fetch("/api/flows/" + encodeURIComponent(id));
+    if (r.status === 404) return null;
+    const d = await r.json().catch(() => ({error: r.statusText}));
+    if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
+    return d as PublishedFlow;
+  },
   /** Gradium speech recognition: a WAV of one spoken question -> text. `words` are boosted (the picture's labels). */
   stt: async (audio: Blob, words: string[]) => {
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutFor("/api/stt"));

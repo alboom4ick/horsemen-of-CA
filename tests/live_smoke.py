@@ -28,9 +28,12 @@ def main():
         return real(*a, **k)
     deepzoom.gemini = counting
 
+    topics = sys.argv[1:2] or TOPICS      # optional filter: live_smoke.py "<topic>" [depth]
+    depths = sys.argv[2:3] or DEPTHS
+    total = len(topics) * len(depths)
     bad = 0
-    for topic in TOPICS:
-        for depth in DEPTHS:
+    for topic in topics:
+        for depth in depths:
             t0 = time.time()
             try:
                 sk = deepzoom.api_explainer_propose({"topic": topic, "title": topic, "narration": "", "brief": "",
@@ -53,7 +56,7 @@ def main():
             except Exception as e:
                 bad += 1
                 print(f"FAIL {topic:22} {depth:6} {time.time() - t0:.0f}s {type(e).__name__}: {e}")
-    print(f"{len(TOPICS) * len(DEPTHS) - bad}/{len(TOPICS) * len(DEPTHS)} ok")
+    print(f"{total - bad}/{total} ok")
     sys.exit(1 if bad else 0)
 
 

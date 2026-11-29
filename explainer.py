@@ -1,6 +1,7 @@
 """ExplainerSpec: validator (stdlib only). Later tasks add the compiler and endpoints to this module."""
 import copy
 import json
+import math
 import re
 
 from exprcheck import EXPR_HELP, RESERVED, check_expr, names_in
@@ -296,6 +297,30 @@ def _check_derived_cycles(c):
             visit(n)
 
 
+def preset_value(q, v):
+    """(number, None) for a valid preset value of quantity q, else (None, why). bool -> 0/1, enum string -> index."""
+    role, isnum = q.get("role"), isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if role == "bool":
+        if v is True or v is False:
+            return int(v), None
+        if isnum and v in (0, 1):
+            return int(v), None
+        return None, f"value {json.dumps(v)} must be true/false or 0/1"
+    if role == "enum":
+        vals = [str(x) for x in _list(q.get("values"))]
+        if isinstance(v, str) and v in vals:
+            return vals.index(v), None
+        if isnum and float(v).is_integer() and 0 <= v < len(vals):
+            return int(v), None
+        return None, f"value {json.dumps(v)} must be one of {', '.join(vals)} (or its index)"
+    if not isnum:
+        return None, f"value {json.dumps(v)} must be a finite number"
+    lo, hi = q.get("min"), q.get("max")
+    if isinstance(lo, (int, float)) and v < lo or isinstance(hi, (int, float)) and v > hi:
+        return None, f"value {json.dumps(v)} is outside [{lo}, {hi}]"
+    return v, None
+
+
 def _check_controls_presets(c):
     s, controlled = c.spec, set()
     for i, ctl in enumerate(_dicts(s.get("controls"))):
@@ -316,6 +341,10 @@ def _check_controls_presets(c):
             c.ref(f"presets[{i}].set.{k}", k, c.quantities, "quantity")
             if k in c.quantities and c.quantities[k].get("role") not in ("param", "bool", "enum"):
                 c.err(f"presets[{i}].set.{k}: '{k}' is a {c.quantities[k].get('role')} quantity; presets may only set param, bool or enum")
+            elif k in c.quantities:
+                _, why = preset_value(c.quantities[k], v)
+                if why:
+                    c.err(f"presets['{pr.get('label', i)}'].{k}: {why}")
 
 
 def _check_views(c):
@@ -582,15 +611,10 @@ def _particles(spec):
 
 
 def _presets(spec, params):
-    scale = {p["id"]: p for p in params}
+    qs = {q["id"]: q for q in _dicts(spec.get("quantities")) if isinstance(q.get("id"), str)}
     out = []
     for pr in _dicts(spec.get("presets")):
-        vals = {}
-        for k, v in _dict(pr.get("set")).items():
-            p = scale[k]
-            if "options" in p and str(v) in p["options"]:
-                v = p["options"].index(str(v))
-            vals[k] = 1 if v is True else 0 if v is False else v
+        vals = {k: preset_value(qs[k], v)[0] for k, v in _dict(pr.get("set")).items()}
         out.append({"label": pr.get("label", pr.get("id", "")), "set": vals})
     return out
 
@@ -748,6 +772,7 @@ COMPILE_RULES = [
     "(and 'in' the compartment when compartments are used): a transport process needs one for its 'from' compartment AND "
     "one for its 'to' compartment; molecules named in a balance_check need a formula, and the atoms of each element must "
     "balance exactly between reactants and products.",
+    "Preset values: numbers within [min, max] for params, true/false for bool, an option from 'values' for enum.",
     "Every derived quantity has an 'expr' string. views.readouts is a list of quantity id STRINGS (not objects) and "
     "views.plots 'x', 'y' and 'series' hold declared quantity ids (x may also be 't' for a time plot); each views.particles entry has 'of' (an object id), 'count_from' (a count quantity id) "
     "and 'in' (a compartment object id).",

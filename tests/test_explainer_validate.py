@@ -79,3 +79,28 @@ class WrongTypes(unittest.TestCase):
         s["processes"].append({"id": 5, "label": "Gate", "type": "transition", "of": "bob", "states": ["a", "b"],
                                "initial": "a", "transitions": [{"from": "a", "to": "b"}]})
         self.check(s)
+
+class Presets(unittest.TestCase):
+    def _spec(self, quantity, value):
+        s = load("cellular-respiration"); s["quantities"].append(quantity)
+        s["controls"].append({"quantity": quantity["id"], "widget": "slider", "label": "X"})
+        s["presets"] = [{"label": "Normal Aerobic", "set": {quantity["id"]: value}}]
+        return s
+    def _bad(self, q, v):
+        with self.assertRaises(SpecError) as e: validate_explainer(self._spec(q, v))
+        msg = " ".join(e.exception.errors); self.assertIn("Normal Aerobic", msg); self.assertIn(q["id"], msg)
+    def test_bad_param_bool_enum_values(self):
+        self._bad({"id": "kx", "label": "K", "unit": "", "role": "param", "min": 0, "max": 2, "value": 1}, 5)
+        self._bad({"id": "bx", "label": "B", "unit": "", "role": "bool", "value": True}, "on")
+        self._bad({"id": "ex", "label": "E", "unit": "", "role": "enum", "values": ["a", "b"], "value": "a"}, "zzz")
+    def test_true_and_enum_string_compile_and_pass_strict(self):
+        import deepzoom
+        from explainer import compile_to_simspec
+        s = load("cellular-respiration"); s["meta"]["depth"] = "deep"
+        s["quantities"] += [{"id": "bx", "label": "B", "unit": "", "role": "bool", "value": False},
+                            {"id": "ex", "label": "E", "unit": "", "role": "enum", "values": ["a", "b"], "value": "a"}]
+        s["controls"] += [{"quantity": "bx", "widget": "toggle", "label": "B"}, {"quantity": "ex", "widget": "select", "label": "E"}]
+        s["presets"] = [{"label": "P", "set": {"bx": True, "ex": "b"}}]
+        sim = compile_to_simspec(s)
+        self.assertEqual(sim["presets"], [{"label": "P", "set": {"bx": 1, "ex": 1}}])
+        self.assertEqual(len(deepzoom.validate_spec(sim, [], strict=True)["presets"]), 1)

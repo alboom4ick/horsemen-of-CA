@@ -14,10 +14,10 @@ so learners can tell expert-made material from the rest.
   simulation unit tests.
 
 ## My calls (correct any)
-- **Who qualifies:** universities on the open Hipo university-domains list (MIT) are verified automatically,
-  including subdomains (`cs.tum.de` → `tum.de`). Other work domains (hospitals, research institutes, companies) are
-  accepted as **pending review**; an admin approves them with a CLI (`python3 verification.py approve <id>`).
-  Free mail providers (Gmail, Outlook, …) are refused.
+- **Who qualifies (user decision, no admin review):** any work or institutional address is verified once its code is
+  confirmed. Universities on the open Hipo university-domains list (MIT), subdomains included (`cs.tum.de` →
+  `tum.de`), show the university's name; other work domains show the domain. Free mail providers (Gmail, Outlook, …)
+  are refused. The CLI stays only to revoke (`reject <id>`) or rename (`approve <id> <name>`).
 - **What proves you are verified:** after a correct code the server creates a *verifier* record and returns a random
   token; the browser keeps it (localStorage) and sends it to ask "am I verified?". The server stores only a hash of
   the token. The badge is always looked up from the server, never trusted from the browser or an uploaded file.
@@ -28,10 +28,9 @@ so learners can tell expert-made material from the rest.
   codes and keys are never logged.
 
 ## Round 1 (this branch)
-Server: `verification.py` (domain classification, store, rate limit, Vonage client, review CLI) and endpoints
-`POST /api/verify/start {email}`, `POST /api/verify/check {request, code}`, `POST /api/verify/me {token}`.
-Web: "Verify as educator" dialog (email → code → result), badge in the top bar and on the author's own study flows,
-"pending review" state.
+Server: `verification.py` (domain classification, store, rate limit, Vonage client, admin CLI) and endpoints
+`POST /api/educator/start {email}`, `POST /api/educator/check {request, code}`, `POST /api/educator/me {token}`.
+Web: "Verify as educator" dialog (email → code → result), badge in the top bar and on the author's own study flows.
 
 ## Round 2 (next)
 Publish a study flow to the server with a share link; learners opening it see the badge with the institution.

@@ -24,9 +24,9 @@ class Classify(unittest.TestCase):
         for e in ("x@gmail.com", "x@outlook.com", "x@icloud.com", "x@web.de", "x@yandex.ru"):
             self.assertEqual(v.classify(e, DOMAINS)["kind"], "rejected", e)
 
-    def test_other_work_domain_needs_review(self):
+    def test_other_work_domain_is_a_work_address(self):
         r = v.classify("dr.x@charite.de", DOMAINS)
-        self.assertEqual((r["kind"], r["institution"], r["domain"]), ("review", "charite.de", "charite.de"))
+        self.assertEqual((r["kind"], r["institution"], r["domain"]), ("work", "charite.de", "charite.de"))
 
     def test_malformed_rejected(self):
         for e in ("", "no-at", "a@", "@b.de", "a@b", "a b@c.de", "a@@b.de", 5, None):

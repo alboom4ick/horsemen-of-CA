@@ -38,6 +38,7 @@ export interface LevelNode {
   contains_label?: string;
   subject?: string;
   sim_brief?: string;
+  sources?: Source[];
   // from /api/draw
   svg?: string;
   drawn?: string;
@@ -71,7 +72,11 @@ export interface LevelResponse {
   contains_label: string;
   subject?: string;
   sim_brief?: string;
+  sources?: Source[];
 }
+
+/** A web page (found by Tavily) that the level's narration is based on. */
+export interface Source { title: string; url: string; }
 
 export interface DrawResponse {
   svg: string;

@@ -17,6 +17,7 @@ const PATHS: Record<string, string> = {
   send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   play: '<path d="M7 5l12 7-12 7z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   stepFwd: '<path d="M6 5l9 7-9 7z"/><path d="M19 5v14"/>',
 };
 

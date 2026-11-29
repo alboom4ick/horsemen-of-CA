@@ -36,6 +36,8 @@ export interface AppState {
   started: boolean;             // the start screen is gone
   voice: boolean;
   gradium: boolean;
+  tavily: boolean;
+  stt: boolean;
   model: string;
   depth: Depth;                 // how much detail new levels and explainers get (saved with the chat)
   journeyOpen: boolean;
@@ -55,7 +57,7 @@ let msgSeq = 0;
 
 export const useStore = create<AppState>(() => ({
   topic: null, nodes: {}, order: [], cur: null, busy: false, seq: 0, started: false,
-  voice: true, gradium: false, model: "", depth: "moderate", journeyOpen: true,
+  voice: true, gradium: false, tavily: false, stt: false, model: "", depth: "moderate", journeyOpen: true,
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},

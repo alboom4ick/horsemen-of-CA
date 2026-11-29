@@ -15,7 +15,7 @@ import {TopBar} from "./components/TopBar";
 export function App() {
   useEffect(() => {
     welcome();
-    api.config().then(c => useStore.setState({gradium: c.gradium, model: c.model})).catch(() => {});
+    api.config().then(c => useStore.setState({gradium: c.gradium, stt: !!c.stt, tavily: !!c.tavily, model: c.model})).catch(() => {});
     loadHistory();
     const stop = startAutosave();
     const leave = () => { flushSave(); };

@@ -200,6 +200,24 @@ Where things are:
 
 To work in parallel without conflicts: one feature per short branch from `main`, `git pull` before you start.
 
+## Deploy (GCP)
+
+Cloud Run + Firestore + Cloud Storage. `deploy/gcp.sh` is idempotent: it enables the APIs, creates the bucket, the
+Artifact Registry repo and the Secret Manager secrets (from `.env`, only when missing; values are never printed),
+creates the Firestore indexes, builds the image (`Dockerfile`; `fonts/`, `.env`, caches and tests are not uploaded),
+deploys, and sets `ALLOWED_HOSTS` to the service's host (the Host/Origin guard rejects other names).
+
+```bash
+gcloud auth login && gcloud config set project berlinhack26ber-4184
+PRINT_ONLY=1 deploy/gcp.sh      # show the commands without running them
+deploy/gcp.sh                   # deploy; prints the service URL
+```
+
+Overrides (env): `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow), `BUCKET`, `REPO`, `RUN_SA` (the runtime
+service account; default is the project's compute account), `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA` (more host names,
+comma-separated, e.g. a custom domain), `TAG` (image tag, default the git short sha). Gradium and Tavily are not
+configured in the cloud (browser voice, model-only facts).
+
 ## Other tools
 
 - `espresso_studio.py` — playground for Espresso requests with saved history.

@@ -179,3 +179,8 @@ export interface PublishRequest {
   forked_from?: {id: string};
 }
 export interface PublishResponse { id: string; url: string; publisher_key?: string; updated?: boolean; }
+export interface GalleryCard {
+  id: string; title: string; subject: Subject; depth: Depth; institution: string | null; levels: number;
+  cover: string | null; published: number;   // seconds since epoch
+}
+export interface GalleryPage { items: GalleryCard[]; next: string | null; }

@@ -80,3 +80,12 @@ export function forkSession(flow: SessionData, newId: string, from: ForkRef, cur
   const depth: Depth = flow.depth === "basic" || flow.depth === "deep" ? flow.depth : "moderate";
   return {id: newId, topic: flow.topic, nodes: copy.nodes, order: copy.order, cur: at, seq, messages: copy.messages, depth, forkedFrom: {...from}};
 }
+
+/** "/verified" (an optional trailing slash): the gallery of verified wonderflows. */
+export function isVerifiedPath(path: string): boolean { return /^\/verified\/?$/.test(path); }
+
+/** Query string for GET /api/flows: empty values are left out, the rest encoded. "" when nothing is set. */
+export function galleryQuery(p: {subject?: string; depth?: string; cursor?: string}): string {
+  const parts = (["subject", "depth", "cursor"] as const).filter(k => p[k]).map(k => k + "=" + encodeURIComponent(p[k]!));
+  return parts.length ? "?" + parts.join("&") : "";
+}

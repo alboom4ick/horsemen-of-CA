@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react";
 import {welcome, zoomOut} from "./app/controller";
 import {flushSave, loadHistory, openShared, startAutosave} from "./app/sessions";
-import {sharedPath} from "./app/publish";
+import {isVerifiedPath, sharedPath} from "./app/publish";
 import {hasNarration, stepN, toggleN} from "./engine/narrator";
 import {api} from "./lib/api";
 import {LIVE, setPlaying} from "./live/engine";
@@ -10,6 +10,7 @@ import {useStore} from "./store/store";
 import {Chat} from "./components/Chat";
 import {ErrorBoundary} from "./components/ErrorBoundary";
 import {loadEducator, VerifyDialog} from "./components/Educator";
+import {Gallery} from "./components/Gallery";
 import {Intro} from "./components/Intro";
 import {Journey} from "./components/Journey";
 import {Stage} from "./components/Stage";
@@ -17,6 +18,7 @@ import {TopBar} from "./components/TopBar";
 import {PublishDialog} from "./components/PublishDialog";
 
 export function App() {
+  const verified = isVerifiedPath(window.location.pathname);   // /verified: the gallery over the stage
   useEffect(() => {
     const shared = sharedPath(window.location.pathname);   // /w/<id>: a published wonderflow, read-only
     if (shared) openShared(shared); else welcome();
@@ -43,6 +45,7 @@ export function App() {
       <VerifyDialog />
       <PublishDialog />
       <Toast />
+      {verified && <Gallery />}
       <Intro />
     </>
   );

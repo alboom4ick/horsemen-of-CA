@@ -362,7 +362,7 @@
   ],
   "challenge": {
     "goal": "Find out how much ATP a cell makes without oxygen",
-    "check": "!oxygen_on && n_atp == 2"
+    "check": "!oxygen_on && abs(n_atp - 2) < 0.1"
   },
   "what_if": [
     "What if there is no oxygen?",

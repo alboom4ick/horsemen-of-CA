@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
+import storage
 import verification
 from exprcheck import EXPR_HELP
 
@@ -1066,9 +1067,9 @@ def api_experiments(req):
 # ----------------------------------------------------------------------------------------------
 # Educator verification (Vonage Verify v2, email channel). See verification.py.
 # ----------------------------------------------------------------------------------------------
-EDUCATOR = {}          # lazily built context: store, client, domains, pending, limit
+EDUCATOR = {}          # lazily built context: store (storage backend), client, domains, limit
 EDUCATOR_LOCK = threading.Lock()
-PENDING_TTL = 15 * 60  # seconds a sent code stays usable on our side
+PENDING_TTL = 15 * 60  # seconds a sent code stays usable on our side (kept in storage: instances agree)
 
 
 def educator_ctx():
@@ -1078,11 +1079,11 @@ def educator_ctx():
             if not key or not secret:
                 raise ApiError(503, "Educator verification isn't set up on this server (missing Vonage keys).")
             EDUCATOR.update(
-                store=verification.Store(),
+                store=storage.get(),
                 client=verification.Vonage(key, secret, brand=os.environ.get("VONAGE_BRAND", "Deep Zoom").strip(),
                                            code_length=int(os.environ.get("VONAGE_CODE_LENGTH", "6") or 6),
                                            url=os.environ.get("VONAGE_VERIFY_URL", verification.VERIFY_URL)),
-                domains=verification.load_domains(), pending={},
+                domains=verification.load_domains(),
                 limit=int(os.environ.get("VERIFY_MAX_PER_HOUR", "3") or 3))
         return EDUCATOR
 
@@ -1098,10 +1099,7 @@ def api_educator_start(req):
         request_id = ctx["client"].start(c["email"])
     except verification.VerifyError as e:
         raise ApiError(e.status, str(e))
-    now = time.time()
-    for rid in [r for r, p in ctx["pending"].items() if now - p["t"] > PENDING_TTL]:
-        ctx["pending"].pop(rid, None)
-    ctx["pending"][request_id] = {**c, "t": now}   # the code is bound to this email on the server
+    ctx["store"].put_request(request_id, c, PENDING_TTL)   # the code is bound to this email on the server
     return {"request": request_id, "kind": c["kind"],
             "institution": c["institution"]}
 
@@ -1109,9 +1107,8 @@ def api_educator_start(req):
 def api_educator_check(req):
     ctx = educator_ctx()
     rid, code = str(req.get("request") or ""), str(req.get("code") or "").strip()
-    p = ctx["pending"].get(rid)
-    if not p or time.time() - p["t"] > PENDING_TTL:
-        ctx["pending"].pop(rid, None)
+    p = ctx["store"].take_request(rid) if rid else None
+    if not p:
         raise ApiError(410, "This code has expired. Ask for a new one.")
     if not code.isdigit():
         raise ApiError(400, "Enter the code from the email (digits only).")
@@ -1121,7 +1118,7 @@ def api_educator_check(req):
         raise ApiError(e.status, str(e))
     if result == "wrong":
         raise ApiError(400, "That code isn't right. Check the email and try again.")
-    ctx["pending"].pop(rid, None)
+    ctx["store"].drop_request(rid)
     if result != "ok":
         raise ApiError(410, "This code has expired. Ask for a new one.")
     status = "verified"   # any confirmed work/institutional address; free mail never gets this far

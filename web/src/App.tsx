@@ -13,6 +13,7 @@ import {loadEducator, VerifyDialog} from "./components/Educator";
 import {Gallery} from "./components/Gallery";
 import {Intro} from "./components/Intro";
 import {Journey} from "./components/Journey";
+import {Sidebar} from "./components/Sidebar";
 import {Stage} from "./components/Stage";
 import {TopBar} from "./components/TopBar";
 import {PublishDialog} from "./components/PublishDialog";
@@ -34,14 +35,18 @@ export function App() {
     return () => { stop(); window.removeEventListener("pagehide", leave); window.removeEventListener("popstate", pop); };
   }, []);
   useShortcuts();
+  // the start screen is just the box: the chat column appears once a topic or experiment begins
+  const chatOn = useStore(s => !!s.shared || s.started || !!s.topic);
+  const shared = useStore(s => !!s.shared);
   return (
     <>
+      {!shared && <div style={{display: "contents"}} inert={verified}><Sidebar /></div>}
       <section className="stage" inert={verified}>
         <TopBar />
         <Stage />
         <Journey />
       </section>
-      <div style={{display: "contents"}} inert={verified}><ErrorBoundary what="chat"><Chat /></ErrorBoundary></div>
+      {chatOn && <div style={{display: "contents"}} inert={verified}><ErrorBoundary what="chat"><Chat /></ErrorBoundary></div>}
       <VerifyDialog />
       <PublishDialog />
       <Toast />

@@ -19,7 +19,9 @@ export function TopBar() {
   const crumbs = all.length > 5 ? [all[0], null, ...all.slice(-3)] : all;
   return (
     <div className="top">
-      <div className="brand"><div className="logo"><Mark /></div>wonderflow</div>
+      {shared
+        ? <div className="brand"><div className="logo"><Mark /></div>wonderflow</div>
+        : <button className="tbtn ic sb-menu" title="Chats" aria-label="Open chats" onClick={() => useStore.setState({historyOpen: true})}><Icon name="menu" /></button>}
       {!!cur && <button className="tbtn ic" disabled={shared && atRoot} title="Zoom out (Esc)" aria-label="Zoom out" onClick={zoomOut}><Icon name="zoomOut" /></button>}
       <nav className="crumbs" aria-label="Your path">
         {crumbs.map((n, i) => (
@@ -36,7 +38,7 @@ export function TopBar() {
       <a className="tbtn" href="/verified" title="Browse wonderflows by verified educators">✔ <span>Verified</span></a>
       <PublishButton />
       <Settings shared={shared} />
-      <button className="tbtn" title={shared ? "Leave the shared wonderflow and start your own" : "New topic"} onClick={restart}><Icon name="plus" /><span>New topic</span></button>
+      {shared && <button className="tbtn" title="Leave the shared wonderflow and start your own" onClick={restart}><Icon name="plus" /><span>New topic</span></button>}
     </div>
   );
 }

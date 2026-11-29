@@ -54,7 +54,7 @@ function KindTag() {
   return (
     <div className="kindtag">
       <Icon name={n.picture_kind === "drawing" ? "pen" : "diagram"} />{n.picture_kind} · Espresso
-      {v && v !== "pending" && (v.ok ? <> · <span className="ok">✓ checked</span></> : <> · <span className="warn">⚠ check flagged</span></>)}
+      {v && v !== "pending" && (v.ok ? <> · <span className="ok">✓ checked</span></> : <> · <span className="flag">check flagged</span></>)}
     </div>
   );
 }

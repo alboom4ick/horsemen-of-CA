@@ -7,12 +7,17 @@ One interface, two backends chosen by env `STORAGE`:
 `get()` returns the process-wide backend; `reset()` forgets it (tests).
 
 Backend methods (every backend implements all of them with the same semantics):
-  verifiers   save_verified(email, domain, institution, status) -> (public_record, token)
+  verifiers   save_verified(email, domain, institution, status) -> (public_record, token | None)
+                  adds a token (each device keeps its own; the newest MAX_TOKENS stay valid). A "rejected" record
+                  stays rejected and gets no token (None); a "verified" one stays verified when re-saved "pending".
               by_token(token) -> public_record | None
               pending() -> [public_record + email]
               set_status(id, status, institution=None) -> public_record      (KeyError, ValueError)
-              allow_code(email, limit, now=None) -> bool                     (hourly window per email)
+  counters    allow(key, limit, window_s, now=None) -> bool   records one hit unless `key` already has `limit` hits
+                  in the last window_s seconds (keys are stored hashed; several instances agree)
+              allow_code(email, limit, now=None) -> bool      = allow(normalised email, limit, CODE_WINDOW)
   requests    put_request(request_id, data, ttl_s); take_request(request_id) -> dict | None (peek; expired = absent)
+              count_wrong(request_id) -> int | None           one more wrong code; the new count (None: no request)
               drop_request(request_id)
   flows       create_flow(doc) -> id; get_flow(id) -> doc | None; update_flow(id, doc) (KeyError when missing)
               delete_flow(id); list_flows(verified=True, subject=None, depth=None, limit=24, cursor=None)
@@ -39,6 +44,7 @@ FLOW_ID_RE = re.compile(r"^[a-z0-9]{10}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 CODE_WINDOW = 3600
+MAX_TOKENS = 10            # device tokens kept per verifier (newest win)
 
 
 def hash_token(value):
@@ -70,6 +76,26 @@ def decode_cursor(cursor):
         raise ValueError("bad cursor")
 
 
+def token_hashes(rec):
+    """The record's token hashes, oldest first (records from before the list kept one `token_hash`)."""
+    hashes = list(rec.get("token_hashes") or [])
+    if rec.get("token_hash") and rec["token_hash"] not in hashes:
+        hashes.insert(0, rec["token_hash"])
+    return hashes
+
+
+def refresh_verifier(rec, domain, institution, status, token, now):
+    """Applies one confirmed code to `rec` in place; -> the token to hand out (None for a rejected record)."""
+    rec.update(domain=domain, updated=now)
+    if rec.get("status") == "rejected":                # revoked by an admin: a new code doesn't undo that
+        return None
+    if not (rec.get("status") == "verified" and status == "pending"):   # an approved reviewer stays approved
+        rec.update(status=status, institution=institution)
+    rec["token_hashes"] = (token_hashes(rec) + [hash_token(token)])[-MAX_TOKENS:]
+    rec.pop("token_hash", None)
+    return token
+
+
 def flow_matches(doc, verified, subject, depth):
     meta = doc.get("meta") or {}
     if verified and not (doc.get("author") or {}).get("verified"):
@@ -83,8 +109,8 @@ def flow_matches(doc, verified, subject, depth):
 
 class LocalBackend:
     """Everything under one directory:
-    verifications.json  {"verifiers": {id: record}, "codes": {sha256(email): [times]}}   (format unchanged)
-    requests.json       {request_id: {"data": {...}, "expires": t}}
+    verifications.json  {"verifiers": {id: record}, "codes": {sha256(key): [times]}}   (older files load unchanged)
+    requests.json       {request_id: {"data": {...}, "expires": t, "wrong": n}}
     flows/<id>.json, pictures/<sha>.svg
     One process at a time (a threading.Lock, atomic tmp+replace writes); the GCP backend is for several instances.
     """
@@ -116,7 +142,7 @@ class LocalBackend:
 
     # ---------------------------------------------------------------------------------------- verifiers
     def save_verified(self, email, domain, institution, status):
-        """Creates or refreshes the record for this email; returns (public record, new token)."""
+        """Creates or refreshes the record for this email; returns (public record, new token | None)."""
         if status not in STATUSES:
             raise ValueError(status)
         email, token, now = email.strip().lower(), secrets.token_urlsafe(32), time.time()
@@ -125,10 +151,7 @@ class LocalBackend:
             if rec is None:
                 rec = {"id": secrets.token_hex(8), "email": email, "created": now}
                 self.data["verifiers"][rec["id"]] = rec
-            keep = rec.get("status") == "verified" and status == "pending"   # an approved reviewer stays approved
-            rec.update(domain=domain, updated=now, token_hash=hash_token(token))
-            if not keep:
-                rec.update(status=status, institution=institution)
+            token = refresh_verifier(rec, domain, institution, status, token, now)
             self._save()
             return public(rec), token
 
@@ -138,7 +161,7 @@ class LocalBackend:
         h = hash_token(token)
         with self.lock:
             rec = next((r for r in self.data["verifiers"].values()
-                        if secrets.compare_digest(r.get("token_hash", ""), h)), None)
+                        if any(secrets.compare_digest(x, h) for x in token_hashes(r))), None)
             return public(rec) if rec else None
 
     def pending(self):
@@ -158,17 +181,24 @@ class LocalBackend:
             self._save()
             return public(rec)
 
-    def allow_code(self, email, limit, now=None):
-        """Records a code request; False when this email already asked `limit` times in the last hour."""
-        now, key = time.time() if now is None else now, hash_token(email.strip().lower())
+    def allow(self, key, limit, window_s, now=None):
+        """Records one hit for `key`; False (nothing recorded) when it already has `limit` hits in the window."""
+        now, h = time.time() if now is None else now, hash_token(str(key))
         with self.lock:
-            recent = [t for t in self.data["codes"].get(key, []) if now - t < CODE_WINDOW]
+            codes = self.data["codes"]
+            for k in [k for k, v in codes.items() if not v or now - max(v) >= 86400]:
+                del codes[k]                     # forget keys idle for a day (the longest window in use)
+            recent = [t for t in codes.get(h, []) if now - t < window_s]
             if len(recent) >= limit:
-                self.data["codes"][key] = recent
+                codes[h] = recent
                 return False
-            self.data["codes"][key] = recent + [now]
+            codes[h] = recent + [now]
             self._save()
             return True
+
+    def allow_code(self, email, limit, now=None):
+        """Records a code request; False when this email already asked `limit` times in the last hour."""
+        return self.allow(email.strip().lower(), limit, CODE_WINDOW, now)
 
     # ---------------------------------------------------------------------------------------- verify requests
     def put_request(self, request_id, data, ttl_s):
@@ -185,6 +215,15 @@ class LocalBackend:
             if not v or v["expires"] <= time.time():
                 return None
             return dict(v["data"])
+
+    def count_wrong(self, request_id):
+        with self.lock:
+            v = self.requests.get(str(request_id))
+            if not v or v["expires"] <= time.time():
+                return None
+            v["wrong"] = int(v.get("wrong", 0)) + 1
+            self._write(self.rpath, self.requests)
+            return v["wrong"]
 
     def drop_request(self, request_id):
         with self.lock:

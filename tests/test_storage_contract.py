@@ -44,13 +44,28 @@ class BackendContract:
         self.assertIsNone(self.b.by_token(None))
         self.assertIsNone(self.b.by_token(""))
 
-    def test_reverify_keeps_record_and_rotates_token(self):
+    def test_reverify_keeps_record_and_every_device_token(self):
         r1, t1 = self.b.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")
         r2, t2 = self.b.save_verified("A@HU-berlin.de ", "hu-berlin.de", "HU", "verified")
         self.assertEqual(r1["id"], r2["id"])
         self.assertNotEqual(t1, t2)
-        self.assertIsNone(self.b.by_token(t1))
+        self.assertEqual(self.b.by_token(t1)["id"], r1["id"])   # device A keeps working after device B verified
         self.assertEqual(self.b.by_token(t2)["id"], r1["id"])
+
+    def test_token_list_keeps_the_newest(self):
+        tokens = [self.b.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")[1]
+                  for _ in range(storage.MAX_TOKENS + 1)]
+        self.assertIsNone(self.b.by_token(tokens[0]))
+        for t in tokens[1:]:
+            self.assertEqual(self.b.by_token(t)["status"], "verified")
+
+    def test_rejected_stays_rejected_on_reverify(self):
+        rec, t1 = self.b.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")
+        self.b.set_status(rec["id"], "rejected")
+        again, t2 = self.b.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")
+        self.assertEqual((again["id"], again["status"]), (rec["id"], "rejected"))
+        self.assertIsNone(t2)                                   # no new token for a revoked address
+        self.assertEqual(self.b.by_token(t1)["status"], "rejected")
 
     def test_pending_then_set_status(self):
         rec, token = self.b.save_verified("dr@charite.de", "charite.de", "charite.de", "pending")
@@ -85,7 +100,29 @@ class BackendContract:
         self.assertTrue(self.b.allow_code("a@hu-berlin.de", limit=3, now=1000.0 + HOUR + 1))
         self.assertTrue(self.b.allow_code("b@hu-berlin.de", limit=3, now=1500.0))
 
+    def test_allow_keyed_counter(self):
+        for _ in range(2):
+            self.assertTrue(self.b.allow("ip:1.2.3.4", 2, 60, now=1000.0))
+        self.assertFalse(self.b.allow("ip:1.2.3.4", 2, 60, now=1030.0))
+        self.assertTrue(self.b.allow("ip:5.6.7.8", 2, 60, now=1030.0))        # per key
+        self.assertTrue(self.b.allow("ip:1.2.3.4", 2, 60, now=1061.0))        # its own window
+        self.assertTrue(self.b.allow("day", 1, 86400, now=1000.0))
+        self.assertFalse(self.b.allow("day", 1, 86400, now=1000.0 + 86399))
+        self.assertTrue(self.b.allow("day", 1, 86400, now=1000.0 + 86401))
+
+    def test_allow_code_shares_the_email_key(self):
+        self.assertTrue(self.b.allow("a@hu-berlin.de", 1, HOUR, now=1000.0))
+        self.assertFalse(self.b.allow_code("A@hu-berlin.de", limit=1, now=1001.0))
+
     # ---------------------------------------------------------------------------------------- verify requests
+    def test_request_wrong_attempts(self):
+        self.assertIsNone(self.b.count_wrong("r-9"))
+        self.b.put_request("r-9", {"email": "a@hu-berlin.de"}, 900)
+        self.assertEqual([self.b.count_wrong("r-9") for _ in range(3)], [1, 2, 3])
+        self.assertEqual(self.b.take_request("r-9"), {"email": "a@hu-berlin.de"})   # data unchanged
+        self.b.drop_request("r-9")
+        self.assertIsNone(self.b.count_wrong("r-9"))
+
     def test_request_put_take_drop(self):
         data = {"email": "a@hu-berlin.de", "domain": "hu-berlin.de", "institution": "HU", "kind": "academic"}
         self.assertIsNone(self.b.take_request("r-1"))
@@ -229,6 +266,9 @@ class LocalBackendSpecifics(unittest.TestCase):
         self.assertEqual(b.by_token(token)["institution"], "Humboldt Universität Berlin")
         self.assertFalse(b.allow_code("a@hu-berlin.de", limit=2, now=5100.0))
         self.assertTrue(b.allow_code("a@hu-berlin.de", limit=3, now=5100.0))
+        _, new_token = b.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")   # old single token kept
+        self.assertEqual(b.by_token(token)["id"], "abcd1234abcd1234")
+        self.assertEqual(b.by_token(new_token)["id"], "abcd1234abcd1234")
 
     def test_files_on_disk(self):
         b = storage.LocalBackend(self.dir)

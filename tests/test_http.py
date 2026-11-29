@@ -323,6 +323,27 @@ class Http(unittest.TestCase):
             now[0] = 1061.0                                 # the window has passed
             self.assertTrue(deepzoom.rate_ok("1.2.3.4"))
 
+    def test_rate_ok_forgets_idle_clients(self):
+        now = [1000.0]
+        clock = SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep)
+        with mock.patch.dict(deepzoom.RATE, {"limit": 2, "window": 60.0}), mock.patch.object(deepzoom, "time", clock):
+            for i in range(50):
+                deepzoom.rate_ok(f"10.0.0.{i}")
+            now[0] = 1000.0 + 61
+            deepzoom.rate_ok("10.1.1.1")
+            self.assertEqual(set(deepzoom.RATE["hits"]), {"10.1.1.1"})
+
+    def test_rate_ok_keys_ipv6_by_slash_64(self):
+        with mock.patch.dict(deepzoom.RATE, {"limit": 2, "window": 60.0}):
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:2::1"))
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:2:ffff::9"))
+            self.assertFalse(deepzoom.rate_ok("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))   # same /64
+            self.assertTrue(deepzoom.rate_ok("2001:db8:1:3::1"))                       # next /64
+        self.assertEqual(deepzoom.ip_key("2001:db8:1:2::1"), "2001:db8:1:2::/64")
+        self.assertEqual(deepzoom.ip_key("1.2.3.4"), "1.2.3.4")
+        self.assertEqual(deepzoom.ip_key("::ffff:1.2.3.4"), "1.2.3.4")
+        self.assertEqual(deepzoom.ip_key("not an ip"), "not an ip")
+
 
 if __name__ == "__main__":
     unittest.main()

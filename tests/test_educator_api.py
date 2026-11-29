@@ -32,8 +32,13 @@ class EducatorApi(unittest.TestCase):
         self.patch.stop()
         self.dir.cleanup()
 
-    def start(self, email):
-        return deepzoom.api_educator_start({"email": email})
+    def start(self, email, ip="203.0.113.1"):
+        return deepzoom.api_educator_start({"email": email}, ip)
+
+    def status(self, fn, *a):
+        with self.assertRaises(deepzoom.ApiError) as e:
+            fn(*a)
+        return e.exception.status, str(e.exception)
 
     def test_university_email_gets_verified(self):
         r = self.start("A.Weber@hu-berlin.de")
@@ -119,6 +124,83 @@ class EducatorApi(unittest.TestCase):
         self.assertEqual(e.exception.status, 429)
         self.assertEqual(len(self.fake.sent), 3)
 
+    def test_limit_per_client_ip(self):
+        for i in range(5):
+            self.start(f"u{i}@hu-berlin.de")
+        st, msg = self.status(self.start, "u9@hu-berlin.de")
+        self.assertEqual(st, 429)
+        self.assertEqual(len(self.fake.sent), 5)
+        self.start("u9@hu-berlin.de", ip="198.51.100.7")                   # another client is fine
+        self.assertEqual(len(self.fake.sent), 6)
+
+    def test_ip_limit_is_kept_in_storage(self):
+        for i in range(5):
+            self.start(f"u{i}@hu-berlin.de")
+        self.ctx["store"] = storage.LocalBackend(Path(self.dir.name))     # another instance, same data
+        self.assertEqual(self.status(self.start, "u9@hu-berlin.de")[0], 429)
+
+    def test_plus_addressing_shares_the_mailbox_allowance(self):
+        for i in range(3):
+            self.start(f"victim+{i}@hu-berlin.de", ip=f"198.51.100.{i}")
+        st, _ = self.status(self.start, "Victim+x@HU-berlin.de", "198.51.100.50")
+        self.assertEqual(st, 429)
+        self.assertEqual(len(self.fake.sent), 3)
+
+    def test_limit_per_domain(self):
+        for i in range(20):
+            self.start(f"p{i}@hu-berlin.de", ip=f"198.51.100.{i}")
+        self.assertEqual(self.status(self.start, "p99@hu-berlin.de", "198.51.100.99")[0], 429)
+        self.start("dr@charite.de", ip="198.51.100.98")                    # other domains are fine
+        self.assertEqual(len(self.fake.sent), 21)
+
+    def test_global_daily_cap_is_503(self):
+        self.ctx["per_day"] = 2
+        self.start("a@hu-berlin.de", ip="198.51.100.1")
+        self.start("dr@charite.de", ip="198.51.100.2")
+        st, msg = self.status(self.start, "x@tum.de", "198.51.100.3")
+        self.assertEqual(st, 503)
+        self.assertEqual(len(self.fake.sent), 2)
+
+    def test_daily_cap_from_env(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(deepzoom.os.environ, {
+                "VONAGE_API_KEY": "k", "VONAGE_API_SECRET": "s", "STORAGE": "local", "DATA_DIR": d,
+                "VERIFY_MAX_PER_DAY": "7"}):
+            self.patch.stop()
+            storage.reset()
+            deepzoom.EDUCATOR.clear()
+            try:
+                ctx = deepzoom.educator_ctx()
+                self.assertEqual((ctx["per_day"], ctx["per_ip"], ctx["per_domain"], ctx["limit"]), (7, 5, 20, 3))
+            finally:
+                deepzoom.EDUCATOR.clear()
+                storage.reset()
+                self.patch.start()
+
+    def test_mailbox_normalisation(self):
+        self.assertEqual(deepzoom.mailbox("Victim+tag@HU-Berlin.de"), "victim@hu-berlin.de")
+        self.assertEqual(deepzoom.mailbox("a.b@hu-berlin.de"), "a.b@hu-berlin.de")
+
+    def test_rejected_address_is_not_verified_again(self):
+        r = self.start("dr@charite.de")
+        self.fake.results[(r["request"], "1")] = "ok"
+        done = deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        rec = self.ctx["store"].by_token(done["token"])
+        self.ctx["store"].set_status(rec["id"], "rejected")                 # admin revoked the badge
+        r = self.start("dr@charite.de")
+        self.fake.results[(r["request"], "2")] = "ok"
+        st, msg = self.status(deepzoom.api_educator_check, {"request": r["request"], "code": "2"})
+        self.assertEqual((st, msg), (403, "This address can't be verified."))
+        self.assertEqual(self.ctx["store"].by_token(done["token"])["status"], "rejected")
+
+    def test_too_many_wrong_codes_drop_the_request(self):
+        r = self.start("a@hu-berlin.de")
+        for _ in range(4):
+            self.assertEqual(self.status(deepzoom.api_educator_check, {"request": r["request"], "code": "0"})[0], 400)
+        st, msg = self.status(deepzoom.api_educator_check, {"request": r["request"], "code": "0"})
+        self.assertEqual((st, msg), (410, "Too many wrong codes, ask for a new one"))
+        self.fake.results[(r["request"], "123456")] = "ok"                 # even the right code is too late now
+        self.assertEqual(self.status(deepzoom.api_educator_check, {"request": r["request"], "code": "123456"})[0], 410)
+
     def test_me_with_unknown_token(self):
         with self.assertRaises(deepzoom.ApiError) as e:
             deepzoom.api_educator_me({"token": "nope"})
@@ -127,6 +209,7 @@ class EducatorApi(unittest.TestCase):
     def test_routes_registered(self):
         for p in ("/api/educator/start", "/api/educator/check", "/api/educator/me"):
             self.assertIn(p, deepzoom.ROUTES)
+        self.assertIn(deepzoom.api_educator_start, deepzoom.WITH_IP)   # the server passes the client address
         self.assertIs(deepzoom.ROUTES["/api/verify"], deepzoom.api_verify)   # picture fact-check untouched
 
 

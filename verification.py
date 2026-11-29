@@ -22,6 +22,7 @@ import storage
 
 HERE = Path(__file__).resolve().parent
 DOMAINS_FILE = HERE / "data" / "university_domains.json"
+DISPOSABLE_FILE = HERE / "data" / "disposable_domains.txt"   # disposable-email-domains blocklist (CC0), data/README.md
 STORE_FILE = HERE / "deepzoom_data" / "verifications.json"
 VERIFY_URL = "https://api.nexmo.com/v2/verify"
 STATUSES = storage.STATUSES
@@ -49,8 +50,27 @@ def load_domains(path=DOMAINS_FILE):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def classify(email, domains):
-    """-> {"kind": "academic"|"work"|"rejected", "email", "domain", "institution", "reason"}"""
+_DISPOSABLE = {}
+
+
+def load_disposable(path=DISPOSABLE_FILE):
+    """-> set of throwaway-inbox domains (read once per path)."""
+    path = str(path)
+    if path not in _DISPOSABLE:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        _DISPOSABLE[path] = frozenset(x.strip().lower() for x in lines if x.strip() and not x.startswith("#"))
+    return _DISPOSABLE[path]
+
+
+def mailbox(email):
+    """The mailbox an address delivers to: lowercase, without a +tag (victim+1@uni.edu -> victim@uni.edu)."""
+    local, _, host = str(email).strip().lower().rpartition("@")
+    return f"{local.split('+', 1)[0]}@{host}" if local else str(email).strip().lower()
+
+
+def classify(email, domains, disposable=None):
+    """-> {"kind": "academic"|"work"|"rejected", "email", "domain", "institution", "reason"}
+    Free mail providers and disposable inboxes (`disposable`, default the bundled list; subdomains too) are refused."""
     out = {"kind": "rejected", "email": "", "domain": "", "institution": "", "reason": ""}
     if not isinstance(email, str):
         out["reason"] = "Enter your work or institutional email address."
@@ -62,10 +82,11 @@ def classify(email, domains):
         return out
     host = m.group(1)
     out["email"] = e
-    if host in FREE_MAIL:
+    labels = host.split(".")
+    parents = {".".join(labels[i:]) for i in range(len(labels) - 1)}   # cs.tum.de -> cs.tum.de, tum.de
+    if host in FREE_MAIL or parents & (load_disposable() if disposable is None else disposable):
         out.update(domain=host, reason="Personal email providers can't be verified. Use your work or institutional address.")
         return out
-    labels = host.split(".")
     for i in range(len(labels) - 1):            # cs.tum.de -> tum.de; never a bare TLD
         cand = ".".join(labels[i:])
         if cand in domains:

@@ -34,6 +34,16 @@ Type `experiment: a cannonball fired from a cliff` (or pick one on the start scr
 three ideas that fit the current level). Gemini designs the setup, Espresso draws it, Gemini models it, and about
 20 seconds later you are dragging it around.
 
+### Depth and the explainer card
+
+The **Basic / Moderate / Deep research** switch in the top bar sets how much detail the next level (picture labels,
+narration) and the next explainer get. It never changes the picture on screen.
+
+Pressing **Bring it to life** no longer builds blindly: Gemini first *proposes* a skeleton (what is in the picture,
+which processes run, which controls you get). A **proposal card** shows it, you trim or leave things out, then
+**approve**; only then is the model *compiled* into a running simulation. The approved skeleton is locked, so the
+compile cannot add or drop anything you did not approve.
+
 ### How it works
 
 ```
@@ -87,6 +97,18 @@ GRADIUM_API_KEY=...      # optional
 Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
 for the interactive LIVE requests), `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
 a browser tab on start).
+
+### Tests
+
+```bash
+python3 -m unittest discover -s tests -t . -v     # server: validators, compile, API (no network)
+cd web && npm test                                # frontend: engine, explainers through the RK4 integrator
+python3 tests/live_smoke.py                       # needs GEMINI_API_KEY; makes real API calls
+```
+
+`tests/live_smoke.py` proposes and compiles 3 topics at Basic and Deep (6 runs) against the real model and prints
+process types, number of quantities, seconds and Gemini calls per compile (2 = a repair retry was needed).
+It is not part of `discover`.
 
 Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
 

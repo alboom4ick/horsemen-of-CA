@@ -725,7 +725,12 @@ COMPILE_RULES = [
     "scope.excludes terms (case-insensitive) may not appear in any label (objects, quantities, processes), narration text, "
     "process name or say.",
     "Every reactant, product and transported species needs a count quantity (role count) whose 'of' is that object "
-    "(and 'in' the compartment when compartments are used); molecules named in a balance_check need a formula.",
+    "(and 'in' the compartment when compartments are used): a transport process needs one for its 'from' compartment AND "
+    "one for its 'to' compartment; molecules named in a balance_check need a formula, and the atoms of each element must "
+    "balance exactly between reactants and products.",
+    "Every derived quantity has an 'expr' string. views.readouts is a list of quantity id STRINGS (not objects) and "
+    "views.plots 'x', 'y' and 'series' hold declared quantity ids only ('t' is not one: omit x for time, or use series); each views.particles entry has 'of' (an object id), 'count_from' (a count quantity id) "
+    "and 'in' (a compartment object id).",
 ]
 
 

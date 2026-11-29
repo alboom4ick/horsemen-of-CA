@@ -108,6 +108,12 @@ export function chain(n: LevelNode | null): LevelNode[] {
   return c;
 }
 export function titles(n: LevelNode | null): string[] { return chain(n).map(x => x.title); }
+/** The journey's lens (the field and point of view its first level set): every request carries it, so a label like "String"
+    on a pendulum means the pendulum's string, never a rope, a cable or yarn. */
+export function lensOf(n: LevelNode | null): string | undefined {
+  const root = chain(n)[0]; if (!root) return undefined;
+  return root.lens || [root.subject || root.title, get().topic].filter(Boolean).join(" — ") || undefined;
+}
 export function isAncestor(a: string, b: string | null): boolean {
   const nodes = get().nodes; let n = b ? nodes[b] : null; let guard = 0;
   while (n && guard++ < 200) { if (n.id === a) return true; n = n.parent ? nodes[n.parent] : null; }

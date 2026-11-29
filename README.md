@@ -6,11 +6,30 @@
 
 <p align="center"><b><i>Every textbook picture is frozen. We unfroze them.</i></b></p>
 
+<p align="center"><b>Big Berlin Hack 2026 · Track: F13</b></p>
+
 <p align="center">
-  <b>Big Berlin Hack 2026 · Track: F13</b><br>
-  Partner tech in the live core path:
-  <b>F13 Espresso</b> · <b>Google DeepMind Gemini</b> · <b>Tavily</b> · <b>Gradium</b> · <b>Vonage</b> · Google Cloud
+  <a href="https://wonderflow-tpru7igijq-ey.a.run.app">
+    <img src="https://img.shields.io/badge/%E2%96%B6%20%20TRY%20WONDERFLOW%20LIVE%20%E2%86%92-0047FF?style=for-the-badge" alt="Try wonderflow live" height="44">
+  </a>
 </p>
+
+<p align="center">
+  <a href="https://wonderflow-tpru7igijq-ey.a.run.app"><b>https://wonderflow-tpru7igijq-ey.a.run.app</b></a><br>
+  <sub>No install, no sign-up. Open it in Chrome, type a topic (or pick one), and press <b>⚡ Bring it to life</b>.</sub>
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="120"><img src="docs/logos/f13.svg" height="48" alt="F13"><br><b>F13 Espresso</b><br><sub>track</sub></td>
+    <td align="center" width="120"><img src="https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=http://deepmind.google&size=128" height="48" alt="Google DeepMind"><br><b>Google DeepMind</b><br><sub>Gemini 4 Neon</sub></td>
+    <td align="center" width="120"><img src="https://cdn.simpleicons.org/googlegemini/8E75B2" height="48" alt="Gemini"><br><b>Gemini</b><br><sub>vision + reasoning</sub></td>
+    <td align="center" width="120"><img src="https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=http://tavily.com&size=128" height="48" alt="Tavily"><br><b>Tavily</b><br><sub>web facts</sub></td>
+    <td align="center" width="120"><img src="docs/logos/gradium.svg" height="48" alt="Gradium"><br><b>Gradium</b><br><sub>voice in + out</sub></td>
+    <td align="center" width="120"><img src="https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=http://vonage.com&size=128" height="48" alt="Vonage"><br><b>Vonage</b><br><sub>Verify 2FA</sub></td>
+    <td align="center" width="120"><img src="https://cdn.simpleicons.org/googlecloud/4285F4" height="48" alt="Google Cloud"><br><b>Google Cloud</b><br><sub>Cloud Run</sub></td>
+  </tr>
+</table>
 
 <p align="center">
   <a href="#-60-seconds-for-judges">For judges</a> ·
@@ -24,6 +43,13 @@
 ---
 
 ## ⏱ 60 seconds for judges
+
+> [!IMPORTANT]
+> **Live demo: [wonderflow-tpru7igijq-ey.a.run.app](https://wonderflow-tpru7igijq-ey.a.run.app)**
+> (Google Cloud Run, Frankfurt). Try `the human heart`, then click a label to zoom in. Or try
+> `experiment: a simple pendulum` → **⚡ Bring it to life** → ask *"what if we were on the Moon?"*.
+> The hosted demo runs **Espresso + Gemini + Vonage**. Gradium voice and Tavily sources are switched on when you
+> run it with their keys ([Run it](#-run-it)); without them the app falls back to the browser's voice and model-only facts.
 
 **What it is.** wonderflow turns any topic into an *explorable, living* picture. Type "the human heart" or
 "a cannonball fired from a cliff": a labelled diagram appears, a voice explains it, and you **zoom into any label** to get
@@ -345,7 +371,9 @@ illustration (slower, sometimes wrong). wonderflow plays to that:
 
 ## 🚀 Run it
 
-Needs only **Python 3** (no packages). The built React app is served by the same server.
+**Fastest:** open the hosted version, **https://wonderflow-tpru7igijq-ey.a.run.app**.
+
+To run it locally you need only **Python 3** (no packages). The built React app is served by the same server.
 
 ```bash
 git clone https://github.com/alboom4ick/horsemen-of-CA.git

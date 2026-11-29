@@ -24,6 +24,19 @@ class Classify(unittest.TestCase):
         for e in ("x@gmail.com", "x@outlook.com", "x@icloud.com", "x@web.de", "x@yandex.ru"):
             self.assertEqual(v.classify(e, DOMAINS)["kind"], "rejected", e)
 
+    def test_disposable_inboxes_rejected_like_free_mail(self):
+        free = v.classify("x@gmail.com", DOMAINS)["reason"]
+        for e in ("x@mailinator.com", "x@guerrillamail.com", "x@temp-mail.org", "x@10minutemail.com",
+                  "x@yopmail.com", "x@inbox.MAILINATOR.com"):               # subdomains too
+            r = v.classify(e, DOMAINS)
+            self.assertEqual((r["kind"], r["reason"]), ("rejected", free), e)
+
+    def test_bundled_disposable_list_loads(self):
+        d = v.load_disposable()
+        self.assertIn("mailinator.com", d)
+        self.assertGreater(len(d), 1000)
+        self.assertFalse({"hu-berlin.de", "tum.de", "charite.de", "gmail.com"} & d)
+
     def test_other_work_domain_is_a_work_address(self):
         r = v.classify("dr.x@charite.de", DOMAINS)
         self.assertEqual((r["kind"], r["institution"], r["domain"]), ("work", "charite.de", "charite.de"))
@@ -55,11 +68,11 @@ class StoreTests(unittest.TestCase):
         self.assertIn('"a.weber@hu-berlin.de"', raw)   # stored lower-cased, server-side only
         self.assertNotIn(token, raw)            # only a hash of the token is stored
 
-    def test_reverify_same_email_keeps_record_and_rotates_token(self):
+    def test_reverify_same_email_keeps_record_and_both_tokens(self):
         r1, t1 = self.store.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")
         r2, t2 = self.store.save_verified("a@hu-berlin.de", "hu-berlin.de", "HU", "verified")
         self.assertEqual(r1["id"], r2["id"])
-        self.assertIsNone(self.store.by_token(t1))
+        self.assertIsNotNone(self.store.by_token(t1))         # a second device doesn't log out the first
         self.assertIsNotNone(self.store.by_token(t2))
 
     def test_pending_review_then_approve(self):

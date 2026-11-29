@@ -4,9 +4,10 @@ Selected by `STORAGE=gcp` (storage.get() imports this module lazily); needs requ
 Env: GOOGLE_CLOUD_PROJECT, GCS_BUCKET, optional STORE_PREFIX (prepended to every collection id and object name).
 
 Firestore collections (all prefixed):
-  verifiers/<id>                 {id, email, created, updated, domain, token_hash, status, institution}
-  code_counts/<sha256(email)>    {times: [t, …]}           allow_code runs in a transaction
-  verify_requests/<sha256(rid)>  {data: {...}, expires: t}  expired = absent; swept on put
+  verifiers/<id>                 {id, email, created, updated, domain, token_hashes: [h, …], status, institution}
+                                 (older records have one `token_hash`; by_token reads both)
+  code_counts/<sha256(key)>      {times: [t, …]}           allow / allow_code run in a transaction
+  verify_requests/<sha256(rid)>  {data: {...}, expires: t, wrong: n}  expired = absent; swept on put
   wonderflows/<flow id>          {body: JSON of the stored doc, created, updated,
                                   author: {verified: bool}, meta: {subject, depth}}   (index copies of the doc)
 The flow itself is kept as a JSON string so any JSON shape survives (Firestore can't hold nested arrays);
@@ -26,7 +27,7 @@ from google.cloud import storage as gcs
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 import storage
-from storage import CODE_WINDOW, FLOW_ID_RE, SHA_RE, STATUSES, hash_token, public
+from storage import CODE_WINDOW, FLOW_ID_RE, SHA_RE, STATUSES, hash_token, public, refresh_verifier
 
 _CLIENTS = {}
 _CLIENTS_LOCK = threading.Lock()
@@ -72,20 +73,22 @@ class GcpBackend:
                 rec = {"id": secrets.token_hex(8), "email": email, "created": now}
             else:
                 rec = snap.to_dict()
-            keep = rec.get("status") == "verified" and status == "pending"   # an approved reviewer stays approved
-            rec.update(domain=domain, updated=now, token_hash=hash_token(token))
-            if not keep:
-                rec.update(status=status, institution=institution)
+            handed = refresh_verifier(rec, domain, institution, status, token, now)
             tx.set(self.verifiers.document(rec["id"]), rec)
-            return rec
+            return rec, handed
 
-        return public(run(self.db.transaction())), token
+        rec, handed = run(self.db.transaction())
+        return public(rec), handed
 
     def by_token(self, token):
         if not isinstance(token, str) or not token:
             return None
-        snap = next(iter(self.verifiers.where(filter=_eq("token_hash", hash_token(token))).limit(1).stream()), None)
-        return public(snap.to_dict()) if snap else None
+        h = hash_token(token)
+        for flt in (FieldFilter("token_hashes", "array_contains", h), _eq("token_hash", h)):   # list, then legacy field
+            snap = next(iter(self.verifiers.where(filter=flt).limit(1).stream()), None)
+            if snap:
+                return public(snap.to_dict())
+        return None
 
     def pending(self):
         return [dict(public(r), email=r["email"])
@@ -112,22 +115,26 @@ class GcpBackend:
 
         return public(run(self.db.transaction()))
 
-    def allow_code(self, email, limit, now=None):
-        """Records a code request; False when this email already asked `limit` times in the last hour."""
+    def allow(self, key, limit, window_s, now=None):
+        """Records one hit for `key`; False (nothing recorded) when it already has `limit` hits in the window."""
         now = time.time() if now is None else now
-        ref = self.codes.document(hash_token(email.strip().lower()))
+        ref = self.codes.document(hash_token(str(key)))
 
         @firestore.transactional
         def run(tx):
             snap = ref.get(transaction=tx)
             times = (snap.to_dict() or {}).get("times", []) if snap.exists else []
-            recent = [t for t in times if now - t < CODE_WINDOW]
+            recent = [t for t in times if now - t < window_s]
             if len(recent) >= limit:
                 return False
             tx.set(ref, {"times": recent + [now]})
             return True
 
         return run(self.db.transaction())
+
+    def allow_code(self, email, limit, now=None):
+        """Records a code request; False when this email already asked `limit` times in the last hour."""
+        return self.allow(email.strip().lower(), limit, CODE_WINDOW, now)
 
     # ---------------------------------------------------------------------------------------- verify requests
     def _request_ref(self, request_id):
@@ -150,6 +157,21 @@ class GcpBackend:
         if v.get("expires", 0) <= time.time():
             return None
         return dict(v.get("data") or {})
+
+    def count_wrong(self, request_id):
+        ref = self._request_ref(request_id)
+
+        @firestore.transactional
+        def run(tx):
+            snap = ref.get(transaction=tx)
+            v = snap.to_dict() if snap.exists else None
+            if not v or v.get("expires", 0) <= time.time():
+                return None
+            n = int(v.get("wrong", 0)) + 1
+            tx.update(ref, {"wrong": n})
+            return n
+
+        return run(self.db.transaction())
 
     def drop_request(self, request_id):
         self._request_ref(request_id).delete()

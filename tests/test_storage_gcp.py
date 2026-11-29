@@ -74,6 +74,17 @@ class GcpBackendSpecifics(unittest.TestCase):
         self.assertEqual({k: got[k] for k in doc}, doc)
         self.assertEqual(set(got) - set(doc), {"id", "created", "updated"})
 
+    def test_legacy_single_token_hash_still_works(self):
+        import storage
+        self.b.verifiers.document("legacy0000000001").set({
+            "id": "legacy0000000001", "email": "old@hu-berlin.de", "created": 1.0, "updated": 2.0,
+            "domain": "hu-berlin.de", "token_hash": storage.hash_token("old-token"), "status": "verified",
+            "institution": "HU"})
+        self.assertEqual(self.b.by_token("old-token")["id"], "legacy0000000001")
+        _, new_token = self.b.save_verified("old@hu-berlin.de", "hu-berlin.de", "HU", "verified")
+        self.assertEqual(self.b.by_token("old-token")["id"], "legacy0000000001")
+        self.assertEqual(self.b.by_token(new_token)["id"], "legacy0000000001")
+
     def test_picture_content_type(self):
         sha = "cd" * 32
         self.b.put_picture(sha, b"<svg/>")

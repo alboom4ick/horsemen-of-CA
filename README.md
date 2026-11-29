@@ -1,64 +1,295 @@
-# wonderflow
+<p align="center">
+  <img src="web/src/assets/intro-what.webp" alt="wonderflow" width="100%">
+</p>
 
-*Every textbook picture is frozen. We unfroze them.*
+<h1 align="center">wonderflow</h1>
 
-Explore any topic by zooming deeper, one picture at a time — and bring any picture to life as a running,
-interactive simulation. Built at Big Berlin Hack (F13 track).
+<p align="center"><b><i>Every textbook picture is frozen. We unfroze them.</i></b></p>
 
-- **F13 Espresso** draws every level as labelled vector art (drawings, textbook diagrams, charts, maps).
-- **Gemini** plans each level, writes the narration and an exact picture prompt, fact-checks every finished picture,
-  and — in LIVE mode — turns the picture into a mathematical model and changes it when you ask "what if…".
-- **Gradium** narrates (narration is shown as subtitles) and listens: the microphone button records one question,
-  stops by itself when you pause, and Gradium speech recognition turns it into text, with the labels of the current
-  picture boosted so part names come back right. Without `GRADIUM_API_KEY` the browser's built-in voice and speech
-  recognition are used.
+<p align="center">
+  <b>Big Berlin Hack 2026 · Track: F13</b><br>
+  Partner tech in the live core path:
+  <b>F13 Espresso</b> · <b>Google DeepMind Gemini</b> · <b>Tavily</b> · <b>Gradium</b> · <b>Vonage</b> · Google Cloud
+</p>
 
-## First visit
+<p align="center">
+  <a href="#-60-seconds-for-judges">For judges</a> ·
+  <a href="#-see-it-in-action">Examples</a> ·
+  <a href="#-partner-technologies-where-and-how">Partner tech</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#-run-it">Run it</a> ·
+  <a href="#-api-reference">API</a>
+</p>
 
-On the first visit the app blurs and a story window explains wonderflow: what it is, who it is for, and a one-minute
-screen recording of how to use it (three dots switch the slides; pictures advance on their own, holding one pauses it).
-It opens again from **▶ What is wonderflow?** on the start screen. The pictures and the video live in `web/src/assets/`
-(`intro-*.webp`, `how-to.mp4`).
+---
 
-## Explore
+## ⏱ 60 seconds for judges
 
-Click any label to zoom into it, type `zoom in` for the level's 3 directions, `zoom out` to go back, or ask a
-question — every answer is a new picture. The **Journey** tab shows the whole exploration as a tree; click any node
-to jump back.
+**What it is.** wonderflow turns any topic into an *explorable, living* picture. Type "the human heart" or
+"a cannonball fired from a cliff": a labelled diagram appears, a voice explains it, and you **zoom into any label** to get
+the next picture. Press **⚡ Bring it to life** and that same diagram becomes a running **physics/biology/chemistry
+simulation**: drag the parts, move sliders, watch live plots, and ask *"what if we were on the Moon?"*, by voice or text.
 
-## LIVE: the picture starts to move
+**Who it is for.** Teachers on a classroom screen, students learning alone, researchers who want to *play* with a
+mechanism rather than read about it.
 
-Press **⚡ Bring it to life** on any level. The static Espresso diagram becomes a PhET-style simulation that runs on
-the picture's own vector parts:
+**Why it needs F13's model (our track).** F13 Espresso emits **vector graphics with named parts**, not pixels.
+That is the whole trick: because the bob, the string and the pivot are separate SVG elements, we can index them, bind
+equations to them and move them at 60 fps. **A raster image could never be turned into a simulation. An Espresso SVG
+can.** Every interactive feature in wonderflow exists only because the graphic is vector.
 
-- **Grab things.** Drag the pendulum bob, pull the mass on the spring, push the block up the ramp, then let go.
-- **Sliders** for the physical parameters (gravity, stiffness, damping, friction …) with units.
-- **Live plots** (time series and phase portraits), live readouts (period, energy, force …), force arrows and trails.
-- **Ask "what if…"** in the chat or by voice: *"what if we were on the Moon?"*, *"add air drag"*, *"make the spring
-  twice as stiff"*. Gemini changes the running experiment and explains what you now see.
-- **Challenges**: each experiment comes with a goal the engine checks automatically.
+| Partner | What it does in wonderflow | Where in the code |
+|---|---|---|
+| **F13 Espresso** *(track)* | Draws every level as labelled vector art; the SVG parts become the moving parts of the simulation | [`deepzoom.py` → `espresso()`, `api_draw()`](deepzoom.py) |
+| **Google DeepMind · Gemini 4 Neon** | The brain: plans each level, writes narration, **fact-checks every picture (vision)**, designs experiments, compiles the picture into a mathematical model, answers "what if…" | [`deepzoom.py` → `gemini()`](deepzoom.py), [`explainer.py`](explainer.py), [`schemas.py`](schemas.py) |
+| **Tavily** | Fresh web facts for every level, so the narration cites real sources (Wikipedia, NASA, NIH, Britannica…) shown as clickable links | [`deepzoom.py` → `tavily()`, `search_query()`](deepzoom.py) |
+| **Gradium** | Voice in and out: TTS narration and **speech-to-text with keyword boosting from the picture's own labels** | [`deepzoom.py` → `api_tts()`, `api_stt()`](deepzoom.py) |
+| **Vonage Verify v2** | 2FA-style email OTP so teachers/professors get a **✔ Verified · &lt;University&gt;** badge on what they publish | [`verification.py` → `Vonage`](verification.py), [`deepzoom.py` → `api_educator_*`](deepzoom.py) |
+| **Google Cloud** | Cloud Run + Firestore + Cloud Storage + Secret Manager for the public gallery | [`deploy/gcp.sh`](deploy/gcp.sh), [`storage_gcp.py`](storage_gcp.py) |
 
-### Experiments designed by AI
+**Engineering at a glance:** Python server with **zero runtime dependencies** (stdlib only, Google Cloud SDK only in the
+cloud image) · React 19 + TypeScript front end · **383 Python tests + 139 front-end tests** · no `eval` anywhere: model
+output is data, checked by a whitelisted expression validator that is identical on server and browser · keys never reach
+the browser.
 
-Type `experiment: a cannonball fired from a cliff` (or pick one on the start screen, or press **🧪 experiments** for
-three ideas that fit the current level). Gemini designs the setup, Espresso draws it, Gemini proposes a plan for the
-model; press **Build it** on the plan and about 20–40 seconds later you are dragging it around.
+▶ **Demo walkthrough video:** [`web/src/assets/how-to.mp4`](web/src/assets/how-to.mp4) (the same one-minute screen
+recording the app shows on first visit).
 
-### Depth and the explainer card
+---
 
-The **Basic / Moderate / Deep research** switch in the top bar sets how much detail the next level (picture labels,
-narration) and the next explainer get. It never changes the picture on screen.
+## 🎬 See it in action
 
-Pressing **Bring it to life** no longer builds blindly: Gemini first *proposes* a skeleton (what is in the picture,
-which processes run, which controls you get). A **proposal card** shows it, you trim or leave things out, then
-**approve** it with **Build it**; only then is the model *compiled* into a running simulation. The approved skeleton
-is locked: the compiled model must contain every object, process and control you approved and nothing else, and
-everything you left out stays out (checked as whole words in labels, narration, the title, goals, the challenge, what-if
-chips, presets, plot titles and arrow labels). Pictures without separate vector
-parts work too; the molecules are then drawn over the whole picture. A "what if…" that would need new parts of the
-model says so instead of adding them: choose **↻ Rebuild model** and approve a new plan that includes them.
+<p align="center">
+  <img src="web/src/assets/how-to-poster.jpg" alt="A pendulum diagram by Espresso running as a live simulation" width="100%">
+  <br><sub>An Espresso pendulum diagram running as a live simulation. The learner set gravity to 1.62 m/s² (the Moon), the
+  live plot and the measured period update, and a built-in challenge checks the result.</sub>
+</p>
 
-### How it works
+### Example 1: Explore by zooming (Espresso + Gemini + Tavily + Gradium)
+
+```
+You type:   the human heart
+```
+
+1. **Gemini** reads your words and picks a mode: *explore* (what something **is**) or *experiment* (watch something **happen**).
+2. **Tavily** searches the web for "the human heart", preferring Wikipedia, NIH, Britannica, Khan Academy, OpenStax…
+3. **Gemini** plans the level from those facts: title, a narration (30–110 words depending on the depth switch), the
+   exact picture prompt, the labels you can zoom into, and which sources it used.
+4. **Espresso** draws a labelled vector diagram (library diagrams arrive in 2–3 s).
+5. **Gemini (vision)** looks at the rendered PNG and grades it. A wrong picture is replaced automatically.
+6. **Gradium** reads the narration aloud; subtitles run under the picture; the sources show up as links in the chat.
+
+```
+You click:  "Left ventricle"      → a new level: the left ventricle, with its own picture, narration and sources
+You say:    "why is its wall thicker?"   (microphone → Gradium STT, "ventricle" boosted from the labels on screen)
+            → a new picture that answers the question
+You type:   zoom out              → back up the tree;  the Journey tab shows the whole exploration as a map
+```
+
+### Example 2: Bring a picture to life (Espresso SVG → Gemini model → 60 fps simulation)
+
+```
+You type:   experiment: a simple pendulum
+You press:  ⚡ Bring it to life
+```
+
+Gemini first **proposes** a plan, and the learner approves it on a card before anything is built:
+
+```
+OBJECTS     Support and pivot · String · Pendulum bob · Equilibrium position · Arc of the swing
+PROCESSES   Gravity-driven swing with linear damping (dynamics) · Measure period at zero-crossings (event)
+CONTROLS    String length (m) · Gravity (m/s²) · Bob mass (kg) · Damping (1/s)
+LEFT OUT    Coupled oscillators, Coriolis precession, elastic stretch       [Build it]
+```
+
+Gemini then **compiles** the approved plan into a declarative model (an *ExplainerSpec*: data, not code). A trimmed
+excerpt of [`docs/explainer-spec/examples/pendulum.json`](docs/explainer-spec/examples/pendulum.json):
+
+```json
+{
+  "meta": { "topic": "Simple pendulum", "title": "What sets a pendulum's beat", "domain": "physics" },
+  "learning_goals": ["The period depends on length and gravity, not on mass"],
+  "objects":    [{ "id": "bob", "label": "Bob", "kind": "body", "part": "bob" }],
+  "quantities": [
+    { "id": "theta", "label": "Angle",         "unit": "rad",  "role": "state", "init": 0.349 },
+    { "id": "g",     "label": "Gravity",       "unit": "m/s²", "role": "param", "value": 9.81, "min": 1, "max": 25 },
+    { "id": "len",   "label": "String length", "unit": "m",    "role": "param", "value": 1,    "min": 0.3, "max": 3 }
+  ]
+}
+```
+
+The server validates it, compiles it to a *SimSpec* (ODEs, events, bindings to SVG parts) and the browser integrates it
+with RK4. The Espresso part `<g data-part="bob">` now swings. Then:
+
+```
+You drag:   the bob to 40° and let go          → it swings; "Angle vs Time" plots live; period = 2.01 s
+You ask:    "what if we were on the Moon?"
+Gemini:     sets g = 1.62 m/s² and explains: "The period grows to ~4.9 s, because T ≈ 2π√(L/g)…"
+Challenge:  "Build a seconds pendulum on Earth by tuning the string length"   ✓ solved in 3.6 s
+```
+
+### Example 3: A professor publishes a verified study flow (Vonage)
+
+```
+Click:      Verify as educator → enters  professor@tu-berlin.de
+Vonage:     emails a 6-digit code (Verify v2, email channel)
+Enter:      the code → ✔ Verified · Technische Universität Berlin
+Publish:    the exploration goes to the public gallery with the badge (institution only, never the person's name)
+```
+
+Free-mail and disposable inboxes are refused; codes are rate-limited per mailbox, IP, domain and day; five wrong codes
+end a request.
+
+<p align="center">
+  <img src="web/src/assets/intro-fields.webp" alt="Education and research" width="100%">
+</p>
+
+---
+
+## 🧩 Partner technologies: where and how
+
+### F13 Espresso (our track): vector graphics as a simulation substrate
+
+- **Call:** `POST {ESPRESSO_API_URL}` (OpenAI-compatible chat completions, `model: "espresso"`, `labels: true`).
+  See `espresso()` in [`deepzoom.py`](deepzoom.py).
+- **Two requests in parallel per level:** the planned, specific prompt *and* a plain `"a labelled diagram of <subject>"`.
+  Espresso answers the plain one from its library of exact textbook diagrams in seconds; **a library diagram always
+  wins**, so the picture is both fast and correct (`api_draw()`).
+- **Parts become physics:** library diagrams come with named groups (`<g data-part="bob">`). The browser indexes them
+  (`web/src/live/indexParts.ts`) into geometry in SVG units, and the simulation binds model quantities to them:
+  `translateX/Y`, `rotate`, `scale`, `opacity`, `fill`, `dashFlow`, and particles that flow along a path.
+- **Called once per scene.** All motion is client-side at 60 fps. Every SVG is sanitized on the server
+  ([`svgsafe.py`](svgsafe.py)) and again in the browser before it is shown.
+- `espresso_studio.py` (a prompt playground with history) and `whale_bench.py` (latency + label-structure benchmark) are
+  the tools we built to learn how Espresso behaves.
+
+### Google DeepMind Gemini: the brain in the live core path
+
+**Model:** `gemini-4-neon` (default, `GEMINI_MODEL`), with an optional spare `GEMINI_FALLBACK_MODEL` that takes over
+automatically when the main one is overloaded (`ModelHealth`, `gemini_models()`). Called over the REST API
+`generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`.
+
+Every product decision in wonderflow goes through Gemini. There are **10 distinct Gemini tasks**, all with structured
+JSON output (`responseJsonSchema`, the schemas live in [`schemas.py`](schemas.py)):
+
+| Endpoint | Gemini task | Input | Thinking |
+|---|---|---|---|
+| `/api/intent` | Explore or experiment? Reads the learner's first words | text | low |
+| `/api/level` | Plan a level: title, narration, picture prompt, zoom targets, cited sources | text + **Tavily facts** | low |
+| `/api/options` | Three "zoom in" directions or two "bigger picture" directions | text | low |
+| `/api/verify` | **Fact-check the rendered picture**: ok / minor / major, score 0–10, a better prompt | **image (PNG)** + text | default |
+| `/api/experiments` | Three experiment ideas that fit the current level | text | low |
+| `/api/experiment` | Design an experiment setup + picture prompt | text | low |
+| `/api/explainer/propose` | Propose the model skeleton: objects, processes, controls | parts list + text | low |
+| `/api/explainer/compile` | Compile the approved skeleton into an ExplainerSpec | **image (PNG)** + SVG part geometry | low |
+| `/api/whatif` | Change the running model: patch params/equations + explain what you now see | current model + values | low |
+| `/api/simulate` | One-step picture → SimSpec (classic page) | **image (PNG)** + parts | low |
+
+How we make a probabilistic model safe to run as a simulation:
+
+- **Repair turn, not retry.** When the validator rejects an answer, Gemini sees its own answer as the previous turn plus
+  the exact validator errors, and fixes it (`gemini(..., repair=(prev, errors))`). One repair round, then fail loudly.
+- **Locked plan.** The compiled model must contain every object, process and control the learner approved and *nothing
+  else*; what they left out is checked as whole words across labels, narration, goals, presets, plot titles.
+- **Signs come from the picture, not from the model.** Gemini only states the on-screen direction a part moves when its
+  quantity grows; the engine derives the sign from Espresso's reference pose. This kills y-down / clockwise bugs.
+- **Graceful model handling:** a shared upstream queue with pacing (`GEMINI_LIMIT`), `Retry-After` honouring, automatic
+  fallback when a model refuses a schema or a thinking level.
+
+### Tavily: facts with sources
+
+- `tavily()` in [`deepzoom.py`](deepzoom.py): `POST https://api.tavily.com/search` with `search_depth: basic`,
+  `max_results: 5`, `chunks_per_source: 2`, and `include_domains_mode: "prefer"` over a list of ~27 trusted science
+  sources (Wikipedia, Britannica, NASA, NIH, Khan Academy, OpenStax, LibreTexts, ESA, CERN…). *Prefer*, not *force*, so
+  unusual topics still find something.
+- `search_query()` builds the query from context: the topic, the clicked part *anchored in its topic*, or the learner's
+  own question.
+- The facts are injected into Gemini's level prompt as numbered sources; Gemini must base numbers on them and return
+  `"sources": [1, 3]`. Only the sources Gemini actually used are shown under the level as clickable links.
+- Results are cached on disk; if Tavily is down, levels are still planned (never blocks the learner).
+
+### Gradium: a tutor that listens and talks back
+
+- **Text-to-speech** (`api_tts()`): every narration is spoken through `POST /api/speech/tts` (WAV, configurable
+  `GRADIUM_VOICE_ID`) and shown as synced subtitles in the player.
+- **Speech-to-text** (`api_stt()`): the 🎤 button records one question, stops by itself when you pause, and sends WAV to
+  `POST /api/speech/asr`. **The labels of the picture currently on screen are sent as boosted keywords** (`boost: 3`), so
+  "left ventricle", "mitochondrion" or "pendulum bob" come back spelled right.
+- The voice drives everything: ask a question, say "zoom in", or say *"what if the spring were twice as stiff?"* in LIVE
+  mode. Without a key the browser's built-in voice is used.
+
+### Vonage: verified educators (Lock It Down with 2FA)
+
+Implemented in [`verification.py`](verification.py) over **Vonage Verify v2** (`https://api.nexmo.com/v2/verify`, email
+channel, Basic auth). It matches the four parts of the 2FA challenge:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Teacher (browser)
+    participant S as wonderflow server
+    participant V as Vonage Verify v2
+    T->>S: Trigger: "Verify as educator" + work email  (POST /api/educator/start)
+    S->>S: classify(): university / work domain? free-mail & disposable refused; rate limits
+    S->>V: POST /v2/verify {brand, code_length: 6, workflow:[{channel:"email", to}]}
+    V-->>T: Delivery: 6-digit code by email
+    T->>S: Verification: code  (POST /api/educator/check)
+    S->>V: POST /v2/verify/{request_id} {code}
+    V-->>S: 200 ok · 400 wrong · 410 expired
+    S-->>T: Result: ✔ Verified · institution name + opaque token (server stores only its hash)
+```
+
+- **Trigger:** "Verify as educator" before publishing a study flow.
+- **Delivery:** OTP by email via Vonage Verify v2.
+- **Verification:** server-side check, bound to the email on the server; 5 wrong codes kill the request.
+- **Result:** access granted (badge on every published flow, institution name from the open
+  [Hipo university list](https://github.com/Hipo/university-domains-list)) or denied.
+- **Abuse limits:** 3 codes per mailbox/hour (`+tags` count as the same mailbox), 5 per IP, 20 per domain, 200 per day;
+  disposable inboxes refused ([`data/disposable_domains.txt`](data/disposable_domains.txt)); a revoked address stays revoked.
+
+---
+
+## 🏗 Architecture
+
+```mermaid
+flowchart LR
+    U(["Learner / Teacher<br/>text · voice · drag"]) --> FE
+
+    subgraph FE["Browser: React 19 + TypeScript"]
+        ST["Stage: zoomable SVG"]
+        LV["LIVE engine<br/>RK4 · bindings · plots · drag"]
+        NR["Narrator<br/>voice + subtitles"]
+    end
+
+    FE -->|"/api/*  (JSON, keys stay on the server)"| SV
+
+    subgraph SV["Python server (stdlib only): deepzoom.py"]
+        LVL["/api/level"]
+        DRW["/api/draw"]
+        VER["/api/verify"]
+        EXP["/api/explainer/propose · compile"]
+        WI["/api/whatif"]
+        VOX["/api/tts · /api/stt"]
+        EDU["/api/educator/*"]
+        VAL{{"validators<br/>exprcheck · explainer · svgsafe"}}
+    end
+
+    LVL --> TAV[("Tavily<br/>web facts")]
+    LVL --> GEM[("Gemini 4 Neon")]
+    VER --> GEM
+    EXP --> GEM
+    WI --> GEM
+    DRW --> ESP[("F13 Espresso<br/>vector SVG")]
+    VOX --> GRA[("Gradium<br/>TTS + STT")]
+    EDU --> VON[("Vonage<br/>Verify v2")]
+    EXP --> VAL
+    WI --> VAL
+    DRW --> VAL
+
+    SV --> GCP[("Google Cloud<br/>Cloud Run · Firestore · GCS")]
+```
+
+### From a static picture to a simulation
 
 ```
 Espresso SVG (drawn once)
@@ -72,23 +303,16 @@ POST /api/explainer/compile {skeleton, parts, viewBox, PNG}  →  Gemini  →  E
 browser: RK4 integrator → bindings move/rotate/scale/recolour the SVG parts → particles, plots, arrows, trails
 ```
 
-`/api/simulate` (picture → SimSpec in one step, no plan) is still used by the classic page at `/classic`.
-
 - A **SimSpec** is data, not code: state variables, parameters, ODEs, instant events (bounces, stops), and bindings
-  from the model to the picture's parts (`translateX/Y`, `rotate`, `scale`, `opacity`, `fill`, `dashFlow`, flows of
-  particles along a path).
-- Expressions are parsed by a small whitelisted evaluator, identical on the server (validation) and in the browser
-  (execution). There is **no `eval` / `new Function`** anywhere; model output can only name declared variables and a
-  fixed list of math functions. An invalid explainer is sent back to Gemini once with the validator's errors.
-- The pose Espresso drew is the reference pose, and Gemini only states the on-screen direction in which a part moves
-  when its quantity grows; the engine derives the sign. That keeps y-down / clockwise mistakes out of the picture.
+  from the model to the picture's parts. The full format is documented in
+  [`docs/explainer-spec/`](docs/explainer-spec/) (JSON Schema + worked examples: pendulum, photosynthesis, cellular respiration).
+- Expressions are parsed by a small **whitelisted evaluator**, identical on the server (validation, [`exprcheck.py`](exprcheck.py))
+  and in the browser (execution, [`web/src/live/expr.ts`](web/src/live/expr.ts)). There is **no `eval` / `new Function`**
+  anywhere. A shared corpus ([`tests/fixtures/expr_corpus.json`](tests/fixtures/expr_corpus.json)) is run by both test
+  suites, so the server can never accept something the browser would reject.
 - Dragging is generic: the pointer pulls on whichever state variable (or parameter) moves the grabbed part.
-- Espresso is called **once per scene**; all motion is client-side at 60 fps. SVGs and explainers are cached on disk;
-  a cached explainer is compiled again on every read, so compiler fixes reach old caches.
-- Events (bounces, stops, counters) apply their `set` at every step while `when` is true, and speak only when `when`
-  becomes true; to time something once per swing the model uses a state flag (see the compile prompt).
-- Parts that ride on other parts are **attached** (`rigid` or `pin`): the motion is bound once, on the carrier, and
-  the weights on a see-saw or the arrows on a beam stay connected at every angle.
+- Parts that ride on other parts are **attached** (`rigid` or `pin`), so the weights on a see-saw stay connected at every angle.
+- Events (bounces, stops, counters) fire when their `when` becomes true; challenges are checked by the engine.
 
 ### Pictures you can trust
 
@@ -96,138 +320,196 @@ Espresso answers either from its library of exact textbook diagrams (seconds, co
 illustration (slower, sometimes wrong). wonderflow plays to that:
 
 - the planner asks for short, plain, textbook-style pictures, and every request is sent together with a plain
-  "labelled diagram of <subject>"; a library diagram always wins and is on screen in 2-3 seconds;
-- Gemini fact-checks every picture and grades it; a useless one is replaced automatically by a simpler request (up to
-  two tries) and the best-scoring picture stays.
+  "labelled diagram of &lt;subject&gt;"; a library diagram always wins and is on screen in 2–3 seconds;
+- Gemini fact-checks every generated picture and grades it; a useless one is replaced automatically by a simpler
+  request (up to two tries) and the best-scoring picture stays. The chat says so: *"Espresso's first picture was wrong,
+  so I replaced it with a simpler one."*
 
-### Facts with sources (Tavily)
+---
 
-With `TAVILY_API_KEY` set, every level starts with a Tavily web search (the topic, the clicked part in its topic, or the
-learner's own question). Encyclopedias and science sites (Wikipedia, Britannica, NASA, NIH, Khan Academy, …) are
-preferred, not forced, so unusual topics still find something. Gemini writes the narration from those facts and names
-the ones it used; they appear under the level in the chat as clickable sources. Results are cached in
-`deepzoom_cache/`, so a rehearsed demo path costs no credits. Without the key, or if Tavily fails, levels are planned
-exactly as before.
+## ✨ Feature list
 
-## Run
+- **Explore:** click any label to zoom in, `zoom in` for 3 directions, `zoom out`, *bigger picture*, or ask anything; every answer is a new picture.
+- **Journey map:** the whole exploration as a tree; click a node to jump back.
+- **Depth switch:** *Basic / Moderate / Deep research* sets how many labels, how long the narration, how rich the model.
+- **⚡ LIVE mode:** drag parts, sliders with units, presets, live time-series and phase plots, readouts (period, energy, force), force arrows, trails, particles.
+- **"What if…"** by text or voice changes the running experiment and explains the result; a change that needs new parts offers **↻ Rebuild model**.
+- **🧪 Experiments designed by AI:** `experiment: a cannonball fired from a cliff`, or three ideas that fit the current level.
+- **Challenges** checked automatically by the engine.
+- **Chat history** in a sidebar: every topic and experiment is a chat, saved in the browser (IndexedDB).
+- **Publish & gallery:** publish a study flow (pictures stored once by SHA-256), browse the verified gallery, fork others' flows.
+- **Educator verification** with Vonage.
+- **First-visit story:** a short intro with the product video. Works on phones (picture and chat stack, LIVE gets most of the screen).
 
-Needs only Python 3 (no packages).
+---
+
+## 🚀 Run it
+
+Needs only **Python 3** (no packages). The built React app is served by the same server.
+
+```bash
+git clone https://github.com/alboom4ick/horsemen-of-CA.git
+cd horsemen-of-CA
+```
+
+```bash
+cd web && npm install && npm run build && cd ..
+```
 
 ```bash
 python3 deepzoom.py
 ```
 
-Keys come from the environment, a `.env` file next to the script, or are asked in the terminal:
+Open http://localhost:8020. Keys come from the environment, a `.env` file next to the script, or are asked in the terminal:
 
-```
-ESPRESSO_API_KEY=...
-GEMINI_API_KEY=...
-GRADIUM_API_KEY=...      # optional: Gradium voice + speech recognition (else the browser's)
+```ini
+ESPRESSO_API_KEY=...     # F13 Espresso (required)
+GEMINI_API_KEY=...       # Google Gemini (required)
 TAVILY_API_KEY=...       # optional: web facts + sources for every level
+GRADIUM_API_KEY=...      # optional: Gradium voice + speech recognition (else the browser's)
+VONAGE_API_KEY=...       # optional: educator verification
+VONAGE_API_SECRET=...
+VONAGE_BRAND=wonderflow
 ```
 
-Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
-for the interactive LIVE requests), `GEMINI_LEVEL_THINKING` (default `low`: a level is planned in ~10 s instead of
-20–40 s; set it empty for the model default), `DEEPZOOM_VOICE` (`browser` keeps the browser's voice even with a Gradium key),
-`GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
-a browser tab on start).
+<details>
+<summary><b>All configuration options</b></summary>
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GEMINI_MODEL` | `gemini-4-neon` | Main Gemini model |
+| `GEMINI_FALLBACK_MODEL` | – | Spare model used automatically when the main one is overloaded |
+| `GEMINI_LEVEL_THINKING` | `low` | Thinking level for level planning (~10 s instead of 20–40 s); empty = model default |
+| `GEMINI_LIVE_THINKING` | `low` | Thinking level for the interactive LIVE requests |
+| `DEEPZOOM_VOICE` | – | `browser` keeps the browser's voice even with a Gradium key |
+| `GRADIUM_VOICE_ID` | built-in voice | Gradium TTS voice |
+| `VONAGE_CODE_LENGTH` | `6` | OTP length |
+| `VERIFY_MAX_PER_HOUR` / `_PER_IP` / `_PER_DOMAIN` / `_PER_DAY` | 3 / 5 / 20 / 200 | Vonage code limits |
+| `PORT` | `8020` | Server port |
+| `DEEPZOOM_NO_BROWSER` | – | `1` = do not open a browser tab on start |
+
+</details>
+
+For front-end development with hot reload: `cd web && npm run dev` (http://localhost:5173, with `deepzoom.py` running).
+The original single-page UI is still at `/classic`.
 
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests -t . -v     # server: HTTP layer, validators, compile, what-if, API (no network)
-cd web && npm test                                # frontend: controller routing, engine, narrator, sanitizer, RK4
-python3 tests/live_smoke.py                       # needs GEMINI_API_KEY; makes real API calls
+python3 -m unittest discover -s tests -t . -v
 ```
-
-`tests/live_smoke.py` proposes and compiles 3 topics at Basic and Deep (6 runs) against the real model and prints
-process types, number of quantities, seconds and Gemini calls per compile (2 = a repair retry was needed).
-It is not part of `discover`. It also runs every compiled model for 30 s and fails on non-finite values or negative
-counts. `tests/fixtures/expr_corpus.json` is read by both the Python and the browser tests, so the server's expression
-checker can never accept something the browser evaluator rejects.
-
-Keys never reach the browser (and are scrubbed from error messages). The server only answers requests whose `Host` and
-`Origin` are local and whose POST body is `application/json`, so other web pages cannot spend your keys through
-`localhost`. `/api/*` has request size limits and a rate limit; Espresso SVG is sanitized on the server and again in the
-browser before it is shown, and the React page is served with a Content-Security-Policy.
-
-### Educator verification
-
-Professors and experts click **Verify as educator**, enter their work or institutional email and type the code
-Vonage Verify sends to it. Study flows they make then show `✔ Verified · <institution>` — the institution only,
-never the person's name.
-
-- Any work or institutional address is verified as soon as its code is confirmed. University domains (open
-  [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`, subdomains included)
-  show the university's name; other work domains show the domain. Free mail providers are refused.
-- Keys in `.env`: `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_BRAND`; optional `VONAGE_CODE_LENGTH` (6),
-  `VONAGE_VERIFY_URL`. Code emails are limited in storage (all instances agree): `VERIFY_MAX_PER_HOUR` (3 per
-  mailbox per hour, `+tags` count as the same mailbox), `VERIFY_MAX_PER_IP` (5 per client per hour),
-  `VERIFY_MAX_PER_DOMAIN` (20 per domain per hour) and `VERIFY_MAX_PER_DAY` (200 for the whole server; then 503).
-  Five wrong codes end a request. Disposable inboxes (`data/disposable_domains.txt`, CC0) are refused like free mail.
-- An address revoked with `verification.py reject` stays revoked: a new code answers "This address can't be verified."
-- Records live in `deepzoom_data/verifications.json` (git-ignored: it holds emails). The browser keeps only an opaque
-  token; the server stores its hash and is the only judge of who is verified.
-- No admin step is needed. Optional: `python3 verification.py reject <id>` revokes a badge; `approve <id> <name>` sets a nicer institution name.
-
-## Frontend: React + TypeScript (`web/`)
-
-**Brand.** wonderflow is blue (`#0047FF`) and white; the logo, wordmark and the liquid-glass start-screen background
-live in `web/src/components/Brand.tsx`. The brand font is **Artific**: its licence is a personal-use demo, so it is
-not in the repository. Put `Artific-Variable.ttf` into `fonts/` (git-ignored) and the server serves it at
-`/fonts/Artific-Variable.ttf`; without it the pages fall back to Inter.
-
-The interface lives in `web/` (Vite + React 19 + TypeScript + zustand). The Python server stays the API and keeps the
-keys; it serves the built app at `/`. The original single-page UI is still at `/classic` (and at `/` if `web/dist`
-is missing).
 
 ```bash
-cd web
-npm install          # once
-npm run build        # builds web/dist, then restart python3 deepzoom.py and open http://localhost:8020
-npm run dev          # while developing: http://localhost:5173 with hot reload (deepzoom.py must be running)
-npm run typecheck
+cd web && npm test
 ```
 
-Where things are:
+```bash
+python3 tests/live_smoke.py
+```
 
-| Folder | What |
+- **Server (383 tests, no network):** HTTP layer and guards, every validator, the explainer compiler, what-if honesty,
+  Vonage verification and rate limits, storage contract (local and GCP), deploy script, upstream pacing.
+- **Front end (139 tests):** controller routing, RK4 engine, expression evaluator, particles, narrator, SVG sanitizer, publishing.
+- **Live smoke** (needs `GEMINI_API_KEY`, real calls): proposes and compiles 3 topics at Basic and Deep, runs every
+  compiled model for 30 s and fails on non-finite values.
+
+### Deploy (Google Cloud)
+
+Cloud Run + Firestore + Cloud Storage + Secret Manager. [`deploy/gcp.sh`](deploy/gcp.sh) is idempotent: it enables the
+APIs, creates the bucket, the Artifact Registry repo and the secrets (from `.env`, never printed), the Firestore indexes,
+builds the image and deploys.
+
+```bash
+PRINT_ONLY=1 deploy/gcp.sh
+```
+
+```bash
+deploy/gcp.sh
+```
+
+`UPDATE_SECRETS=1 deploy/gcp.sh` rotates keys. Overrides: `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow),
+`BUCKET`, `REPO`, `RUN_SA`, `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA`, `TAG`.
+
+---
+
+## 📡 API reference
+
+All endpoints are `POST` with `Content-Type: application/json` unless noted. The server only answers requests whose
+`Host` and `Origin` are allowed, with size limits and a per-client rate limit.
+
+| Endpoint | Body (main fields) | Returns | Partner |
+|---|---|---|---|
+| `GET /api/config` | – | which voices / facts / model are active | – |
+| `/api/intent` | `{text}` | `{kind: explore\|experiment, idea}` | Gemini |
+| `/api/level` | `{topic, path, action, depth, context, lens}` | `{title, narration, picture_prompt, zoom_targets, directions, sources}` | Tavily + Gemini |
+| `/api/options` | `{topic, path, mode?}` | `{options: [{title, …}]}` | Gemini |
+| `/api/draw` | `{prompt, title, subject, kind}` | `{svg, engine: library\|generated, seconds, prompt_used}` | Espresso |
+| `/api/verify` | `{png, topic, title, prompt, narration}` | `{ok, severity, issues, score, better_prompt}` | Gemini (vision) |
+| `/api/experiments` | `{topic, path}` | three experiment ideas | Gemini |
+| `/api/experiment` | `{topic, path, idea}` | an experiment level | Gemini |
+| `/api/explainer/propose` | `{parts, depth, …}` | skeleton for the proposal card | Gemini |
+| `/api/explainer/compile` | `{skeleton, parts, viewBox, png}` | validated, compiled SimSpec | Gemini (vision) |
+| `/api/whatif` | `{spec, question, values, parts, locked}` | patched SimSpec + explanation | Gemini |
+| `/api/simulate` | `{png, parts, viewBox, …}` | SimSpec (classic page) | Gemini (vision) |
+| `/api/tts` | `{text}` | `audio/wav` | Gradium |
+| `/api/stt` | raw `audio/wav`, labels as keywords | `{text}` | Gradium |
+| `/api/educator/start` | `{email}` | `{request, kind, institution}` | Vonage |
+| `/api/educator/check` | `{request, code}` | `{status, institution, token}` | Vonage |
+| `/api/educator/me` | `{token}` | `{status, institution}` | – |
+| `GET /api/flows`, `GET /api/flows/{id}` | – | gallery page / one published flow | Google Cloud |
+| `/api/flows/publish`, `/api/flows/unpublish` | `{flow, meta, educator_token?, forked_from?}` | `{id, …}` | Google Cloud |
+| `GET /api/pictures/{sha}` | – | `image/svg+xml` | Google Cloud |
+
+---
+
+## 🔐 Security & reliability
+
+- **Keys never reach the browser** and are scrubbed from error messages. Secrets in the cloud live in Secret Manager.
+- **Host/Origin guard + JSON-only POSTs**, so other web pages cannot spend your keys through `localhost`.
+- **SVG sanitized twice** (server [`svgsafe.py`](svgsafe.py) + browser `sanitize.ts`), Content-Security-Policy on the React page.
+- **No code execution from model output:** formulas go through a whitelisted parser on both sides.
+- **Upstream resilience:** one shared, paced queue per provider, `Retry-After`, Gemini fallback model, disk caches
+  (a rehearsed demo path costs no credits), every external failure degrades gracefully (no Tavily → model-only facts;
+  no Gradium → browser voice).
+- **Educator data:** emails only on the server (git-ignored / Firestore), the browser holds an opaque token, the server
+  stores its hash; published flows show the institution only.
+
+---
+
+## 🛠 Tools & frameworks used
+
+| Layer | Tools |
 |---|---|
-| `web/src/components/` | React UI: `TopBar`, `Stage`, `StartScreen`, `Player` (+ subtitles), `Journey` (node map), `Chat`, `LivePanel` |
-| `web/src/app/controller.ts` | The journey logic: `go` (new level), `navigate`, zoom in/out, bigger picture, Gemini picture checks, chat routing |
-| `web/src/engine/` | Imperative engines on the SVG: `stage.ts` (layers, zoom animations), `parts.ts` (label ↔ part), `narrator.ts` (voice, subtitles, player) |
-| `web/src/live/` | LIVE simulation: `expr.ts` (safe formula parser), `indexParts.ts`, `model.ts` (SimSpec, RK4), `engine.ts` (frames, drag, plots), `liveController.ts` |
-| `web/src/store/store.ts` | App state (nodes, chat messages, status, player, live) |
-| `web/src/app/sessions.ts`, `web/src/lib/db.ts` | Chat history: every topic and experiment is a chat, saved in the browser (IndexedDB) |
-| `web/src/lib/` | API client, types, helpers |
-| `web/src/styles/` | CSS, carried over from the original page; `responsive.css` stacks picture and chat on phones and gives LIVE most of the screen |
+| AI & APIs | F13 Espresso, Google Gemini (`gemini-4-neon`), Tavily Search API, Gradium TTS/ASR, Vonage Verify v2 |
+| Server | Python 3 standard library (`http.server`, `urllib`, `threading`); `google-cloud-firestore`, `google-cloud-storage` in the cloud image only |
+| Front end | React 19, TypeScript 5.9, Vite 7, zustand 5, Vitest; IndexedDB for chat history |
+| Cloud | Cloud Run, Firestore, Cloud Storage, Secret Manager, Artifact Registry, Cloud Build (Dockerfile) |
+| Data | [Hipo university-domains-list](https://github.com/Hipo/university-domains-list) (MIT), [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains) (CC0) |
 
-To work in parallel without conflicts: one feature per short branch from `main`, `git pull` before you start.
+---
 
-## Deploy (GCP)
+## 🗂 Repository map
 
-Cloud Run + Firestore + Cloud Storage. `deploy/gcp.sh` is idempotent: it enables the APIs, creates the bucket, the
-Artifact Registry repo and the Secret Manager secrets (from `.env`, only when missing; values are never printed),
-creates the Firestore indexes, builds the image (`Dockerfile`; `fonts/`, `.env`, caches and tests are not uploaded),
-deploys, and sets `ALLOWED_HOSTS` to the service's host (the Host/Origin guard rejects other names).
+| Path | What |
+|---|---|
+| [`deepzoom.py`](deepzoom.py) | The server: HTTP, all partner integrations, prompts, SimSpec validation, what-if |
+| [`explainer.py`](explainer.py) | ExplainerSpec validation and compile-to-SimSpec, depth limits, propose/compile prompts |
+| [`schemas.py`](schemas.py) | JSON schemas Gemini answers in |
+| [`exprcheck.py`](exprcheck.py) | Whitelisted expression checker (mirror of `web/src/live/expr.ts`) |
+| [`verification.py`](verification.py) | Vonage Verify v2 client, email classification, admin CLI |
+| [`flows.py`](flows.py), [`storage.py`](storage.py), [`storage_gcp.py`](storage_gcp.py) | Publish / gallery / fork; local and GCP storage behind one contract |
+| [`svgsafe.py`](svgsafe.py) | SVG sanitizer |
+| `web/src/components/` | React UI: `TopBar`, `Stage`, `StartScreen`, `Player`, `Journey`, `Chat`, `LivePanel`, `ProposalCard`, `Educator`, `Gallery`… |
+| `web/src/app/controller.ts` | Journey logic: new level, navigate, zoom, picture checks, chat routing |
+| `web/src/engine/` | Imperative engines on the SVG: stage, parts ↔ labels, narrator |
+| `web/src/live/` | LIVE simulation: expression parser, part indexing, SimSpec model + RK4, frame/drag/plot engine |
+| `docs/explainer-spec/` | The model format: JSON Schema, survey of prior art, worked examples |
+| `tests/` | Python test suite + fixtures shared with the front end |
+| `espresso_studio.py`, `whale_bench.py` | Espresso prompt playground and latency benchmark |
 
-```bash
-gcloud auth login && gcloud config set project berlinhack26ber-4184
-PRINT_ONLY=1 deploy/gcp.sh      # show the commands without running them
-deploy/gcp.sh                   # deploy; prints the service URL
-UPDATE_SECRETS=1 deploy/gcp.sh  # rotate keys: add a new version of each existing secret from .env, then deploy
-```
+**Brand:** wonderflow is blue (`#0047FF`) and white. The brand font *Artific* is a personal-use demo licence and not in
+the repo: put `Artific-Variable.ttf` into `fonts/`; without it the pages fall back to Inter.
 
-Secrets that already exist are left alone unless `UPDATE_SECRETS=1`; then each gets a new version from the
-environment or `.env` (values travel by pipe only, never printed, not even under `bash -x`) and the deploy picks it
-up (`:latest`). `SECRET_PREFIX` is a test hook and is refused unless `PRINT_ONLY=1`.
+---
 
-Overrides (env): `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow), `BUCKET`, `REPO`, `RUN_SA` (the runtime
-service account; default is the project's compute account), `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA` (more host names,
-comma-separated, e.g. a custom domain), `TAG` (image tag, default the git short sha). Gradium and Tavily are not
-configured in the cloud (browser voice, model-only facts).
-
-## Other tools
-
-- `espresso_studio.py` — playground for Espresso requests with saved history.
-- `whale_bench.py` — measures Espresso latency and SVG label structure.
+<p align="center">Built in 24 hours at <b>Big Berlin Hack</b>, 28–29 November 2026, by team <b>Horsemen of CA</b>.</p>

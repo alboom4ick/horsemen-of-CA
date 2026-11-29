@@ -102,11 +102,13 @@ class CompileBiology(unittest.TestCase):
         self.assertEqual((stage["min"], stage["max"], stage["value"], stage["widget"]), (0, 2, 0, "stepper"))
         self.assertEqual(stage["options"], ["Glycolysis (cytoplasm)", "Krebs cycle (mitochondrial matrix)",
                                             "Electron transport chain (inner membrane)"])
-        atp = sim["equations"]["n_atp"]
-        for k in range(3):
-            self.assertIn(f"step(stage - {k} + 0.5)", atp)
-        self.assertEqual(sim["equations"]["n_glucose"], "-1*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)")
-        self.assertIn("min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1))", sim["equations"]["n_co2"])
+        rt = {d["id"]: d["expr"] for d in sim["derived"]}
+        for k, pid in enumerate(("glycolysis", "krebs", "etc")):
+            self.assertIn(f"step(stage - {k} + 0.5)", rt[f"rt_{pid}"])
+            self.assertIn(f"rt_{pid}", sim["equations"]["n_atp"])
+        self.assertEqual(sim["equations"]["n_glucose"], "-rt_glycolysis")
+        self.assertEqual(rt["rt_glycolysis"], "((1)*(clamp(n_glucose/1, 0, 1)))*step(stage - 0 + 0.5)")
+        self.assertIn("min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1))", rt["rt_krebs"])
         says = {e["when"]: e["say"] for e in sim["events"]}
         self.assertTrue(says["stage >= 2"].startswith("Finally, oxygen"))
         self.assertTrue(says["!oxygen_on"].startswith("Without oxygen"))
@@ -148,20 +150,35 @@ class CompileBiology(unittest.TestCase):
         return s
     def test_transport_passive_and_active(self):
         sim = compile_to_simspec(self._membrane("passive"))
-        self.assertEqual(sim["equations"]["na_in"], "-(0.5)*(na_in - na_out)")
-        self.assertEqual(sim["equations"]["na_out"], "(0.5)*(na_in - na_out)")
+        self.assertEqual(sim["equations"]["na_in"], "-rt_leak")
+        self.assertEqual(sim["equations"]["na_out"], "rt_leak")
+        self.assertEqual(next(d["expr"] for d in sim["derived"] if d["id"] == "rt_leak"), "(0.5)*(na_in - na_out)")
         env = run(sim, 30, track_min=True)
         self.assertAlmostEqual(env["na_in"], 5, delta=1e-3); self.assertAlmostEqual(env["na_in"] + env["na_out"], 10)
         self.assertGreaterEqual(min(env["__min__"]["na_in"], env["__min__"]["na_out"]), -1e-6)
         sim = compile_to_simspec(self._membrane("active"))
-        self.assertEqual(sim["equations"]["na_in"], "-(0.5)*clamp(na_in, 0, 1)")
+        self.assertEqual(next(d["expr"] for d in sim["derived"] if d["id"] == "rt_leak"), "(0.5)*clamp(na_in, 0, 1)")
         env = run(sim, 60, track_min=True)
         self.assertAlmostEqual(env["na_out"], 10, delta=1e-3); self.assertGreaterEqual(env["__min__"]["na_in"], -1e-6)
     def test_agents_per_capita(self):
         sim = compile_to_simspec(self._membrane("passive", rules=[
             {"kind": "birth", "rate": "0.2"}, {"kind": "death", "rate": "0.1"}, {"kind": "death", "rate": "0.3", "when": "t > 100"}]))
-        self.assertEqual(sim["equations"]["na_out"],
-                         "((0.5)*(na_in - na_out)) + (na_out*((0.2)) - na_out*((0.1) + (0.3)*(t > 100 ? 1 : 0)))")
+        self.assertEqual(sim["equations"]["na_out"], "(rt_leak) + (na_out*rt_pop)")
+        self.assertEqual(next(d["expr"] for d in sim["derived"] if d["id"] == "rt_pop"),
+                         "((0.2)) - ((0.1) + (0.3)*(t > 100 ? 1 : 0))")
+
+    def test_equations_are_short_and_each_process_has_a_rate(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        self.assertTrue(all(len(e) <= 120 for e in sim["equations"].values()), {k: len(e) for k, e in sim["equations"].items()})
+        ids = {d["id"] for d in sim["derived"]}
+        self.assertTrue({"rt_glycolysis", "rt_krebs", "rt_etc"} <= ids)
+    def test_plot_against_time_becomes_series(self):
+        s = load("pendulum"); s["views"]["plots"] = [{"title": "Angle", "x": "t", "y": "theta"}]
+        self.assertEqual(compile_to_simspec(s)["plots"], [{"title": "Angle", "series": ["theta"]}])
+    def test_rt_prefix_is_reserved(self):
+        from explainer import SpecError
+        s = load("pendulum"); s["quantities"].append({"id": "rt_x", "label": "X", "unit": "", "role": "derived", "expr": "1"})
+        with self.assertRaisesRegex(SpecError, "reserved"): compile_to_simspec(s)
 
     def _gate(self, n):
         s = load("pendulum")   # 1 event of its own + n transitions on a two-state gate

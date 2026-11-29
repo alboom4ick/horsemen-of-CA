@@ -10,7 +10,7 @@ DEPTHS = ("basic", "moderate", "deep")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
 IDENT_MAX = 24  # deepzoom.py IDENT length; generated ids must fit
 RESERVED_IDS = {"stage", "t", "pi"}
-RESERVED_PREFIXES = ("st_", "tm_")
+RESERVED_PREFIXES = ("st_", "tm_", "rt_")
 REQUIRED_TOP = ("spec_version", "meta", "scope", "objects", "quantities", "processes")
 PROCESS_TYPES = ("dynamics", "reaction", "transport", "transition", "agents", "law", "event", "sequence")
 
@@ -88,7 +88,7 @@ def _check_ids(c):
                 c.err(f"{path}: '{iid}' is already used by {seen[iid]}")
             seen[iid] = f"{kind}[{i}]"
             if iid in RESERVED_IDS or iid in RESERVED or iid.startswith(RESERVED_PREFIXES):
-                c.err(f"{path}: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*)")
+                c.err(f"{path}: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*, rt_*)")
 
 
 def _check_limits(c):
@@ -324,7 +324,7 @@ def _check_views(c):
         c.ref(f"views.readouts[{i}]", r, c.quantities, "quantity")
     for i, p in enumerate(_dicts(v.get("plots"))):
         for key in ("x", "y"):
-            if p.get(key) is not None:
+            if p.get(key) is not None and not (key == "x" and p[key] == "t"):
                 c.ref(f"views.plots[{i}].{key}", p[key], c.quantities, "quantity")
         for j, sname in enumerate(_list(p.get("series"))):
             c.ref(f"views.plots[{i}].series[{j}]", sname, c.quantities, "quantity")
@@ -386,7 +386,7 @@ def validate_explainer(spec, part_keys=None):
 # Compiler: ExplainerSpec -> SimSpec (the format deepzoom.validate_spec accepts and the browser runs)
 # ----------------------------------------------------------------------------------------------
 WIDGETS = ("slider", "toggle", "select", "stepper")
-_PASSTHROUGH_VIEWS = ("bindings", "attach", "vectors", "trails", "flows", "plots", "readouts")
+_PASSTHROUGH_VIEWS = ("bindings", "attach", "vectors", "trails", "flows", "readouts")
 
 
 MAX_STATE, MAX_DERIVED, MAX_PARAMS, MAX_EVENTS, MAX_EXPR = 24, 24, 8, 24, 400   # deepzoom.validate_spec limits
@@ -406,7 +406,7 @@ def _reaction(c, p):
         for t in _dicts(p.get(side)):
             qid = _count_for(c, t["species"], where)["id"]
             net[qid] = net.get(qid, 0) + sign * t["n"]
-    return {q: [f"{_fmt(n)}*({rate})*({a})"] for q, n in net.items() if n}
+    return f"({rate})*({a})", {q: n for q, n in net.items() if n}
 
 
 def _transport(c, p):
@@ -415,7 +415,7 @@ def _transport(c, p):
                          if q.get("role") == "count" and q.get("of") == sp and q.get("in") == p.get(k)) for k in ("from", "to"))
     rate = str(p.get("rate", "1"))
     flux = f"({rate})*clamp({n_from}, 0, 1)" if p.get("mode") == "active" else f"({rate})*({n_from} - {n_to})"
-    return {n_from: [f"-{flux}"], n_to: [flux]}
+    return flux, {n_from: -1, n_to: 1}
 
 
 def _agents(c, p):
@@ -423,12 +423,12 @@ def _agents(c, p):
     for r in _dicts(p.get("rules")):
         rate = f"({r['rate']})" + (f"*({r['when']} ? 1 : 0)" if r.get("when") is not None else "")
         kinds.setdefault(r.get("kind"), []).append(rate)
-    parts = [(sign, f"{cnt}*({' + '.join(kinds[k])})") for k, sign in (("birth", ""), ("death", "-"), ("selection", "-"))
+    parts = [(sign, f"({' + '.join(kinds[k])})") for k, sign in (("birth", ""), ("death", "-"), ("selection", "-"))
              if k in kinds]
     if not parts:
-        return {}
-    term = parts[0][0] + parts[0][1] + "".join(f" {'-' if s else '+'} {x}" for s, x in parts[1:])
-    return {cnt: [term]}
+        return None, {}
+    rt = parts[0][0] + parts[0][1] + "".join(f" {'-' if s else '+'} {x}" for s, x in parts[1:])
+    return rt, {cnt: 1}
 
 
 def _transition(p, gate):
@@ -482,10 +482,15 @@ def _process_terms(spec):
             out, st, dv, ev = _transition(p, k)
             states, derived, events = states + st, derived + dv, events + ev
         elif t in ("reaction", "transport", "agents"):
-            out = {"reaction": _reaction, "transport": _transport, "agents": _agents}[t](c, p)
+            rate, net = {"reaction": _reaction, "transport": _transport, "agents": _agents}[t](c, p)
+            if rate is None:
+                continue
+            rt = f"rt_{p['id']}"
             if k is not None:
-                out = {q: [f"({x})*step(stage - {k} + 0.5)" if t == "agents" else f"{x}*step(stage - {k} + 0.5)"
-                           for x in xs] for q, xs in out.items()}
+                rate = f"({rate})*step(stage - {k} + 0.5)"
+            derived = derived + [{"id": rt, "label": f"{p.get('label', p['id'])}: rate", "unit": "", "expr": rate}]
+            out = {q: [f"{q}*{rt}" if t == "agents" else rt if n == 1 else f"-{rt}" if n == -1 else f"{_fmt(n)}*{rt}"]
+                   for q, n in net.items()}
         else:
             continue
         for q, xs in out.items():
@@ -553,6 +558,19 @@ def _sort_derived(derived):
 PARTICLE_COLORS = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5", "#B5432F", "#2F8F8B"]
 
 
+def _plots(plots):
+    """A plot against time ({x: 't', y}) becomes a series plot; other plots pass through."""
+    out = []
+    for pl in plots if isinstance(plots, list) else []:
+        pl = copy.deepcopy(pl)
+        if isinstance(pl, dict) and pl.get("x") == "t":
+            y = pl.pop("y", None)
+            pl.pop("x")
+            pl["series"] = _list(pl.get("series")) + ([y] if isinstance(y, str) else _list(y))
+        out.append(pl)
+    return out
+
+
 def _particles(spec):
     objs = {o["id"]: o for o in _dicts(spec.get("objects")) if isinstance(o.get("id"), str)}
     out = []
@@ -615,6 +633,8 @@ def compile_to_simspec(spec):
     for k in _PASSTHROUGH_VIEWS:
         if k in views:
             sim[k] = copy.deepcopy(views[k])
+    if "plots" in views:
+        sim["plots"] = _plots(views["plots"])
     sim["particles"] = _particles(spec)
     for k in ("challenge", "what_if"):
         if k in spec:
@@ -660,7 +680,7 @@ def validate_skeleton(sk):
             elif iid in seen:
                 errs.append(f"{key}[{i}].id: '{iid}' is duplicated")
             elif iid in RESERVED_IDS or iid in RESERVED or iid.startswith(RESERVED_PREFIXES):
-                errs.append(f"{key}[{i}].id: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*)")
+                errs.append(f"{key}[{i}].id: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*, rt_*)")
             else:
                 seen.add(iid)
             if not isinstance(item.get(extra), str) or not item.get(extra):
@@ -712,9 +732,9 @@ OBJECT_KINDS = ("body", "particle", "molecule", "compartment", "membrane", "orga
 
 # Rules the validator enforces, stated in both prompts so the model gets them right the first time.
 ID_RULES = [
-    "Every id matches ^[a-z][a-z0-9_]{0,19}$ (lowercase, at most 20 characters); generated ids such as st_<process id> and "
+    "Every id matches ^[a-z][a-z0-9_]{0,19}$ (lowercase, at most 20 characters); generated ids such as st_<process id>, rt_<process id> and "
     "<process id>_<state> must stay within 24 characters.",
-    "Reserved ids you may not use: stage, t, pi, the function names (sin, cos, sqrt, min, max, ...), and any id starting with st_ or tm_.",
+    "Reserved ids you may not use: stage, t, pi, the function names (sin, cos, sqrt, min, max, ...), and any id starting with st_, tm_ or rt_ (the compiler generates those).",
 ]
 
 COMPILE_RULES = [
@@ -729,7 +749,7 @@ COMPILE_RULES = [
     "one for its 'to' compartment; molecules named in a balance_check need a formula, and the atoms of each element must "
     "balance exactly between reactants and products.",
     "Every derived quantity has an 'expr' string. views.readouts is a list of quantity id STRINGS (not objects) and "
-    "views.plots 'x', 'y' and 'series' hold declared quantity ids only ('t' is not one: omit x for time, or use series); each views.particles entry has 'of' (an object id), 'count_from' (a count quantity id) "
+    "views.plots 'x', 'y' and 'series' hold declared quantity ids (x may also be 't' for a time plot); each views.particles entry has 'of' (an object id), 'count_from' (a count quantity id) "
     "and 'in' (a compartment object id).",
 ]
 

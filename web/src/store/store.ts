@@ -1,7 +1,7 @@
 // Global app state (zustand). React components read it with useStore(selector);
 // the controller and engines read/write it with useStore.getState() / setState().
 import {create} from "zustand";
-import type {Depth, Direction, ExperimentOption, ExplainerSkeleton, LevelNode} from "../lib/types";
+import type {Author, Depth, Direction, ExperimentOption, ExplainerSkeleton, ForkRef, LevelNode, PublishedFlow} from "../lib/types";
 import type {SessionMeta} from "../app/sessions";
 import type {Educator} from "../lib/educator";
 
@@ -25,6 +25,17 @@ export interface LiveUi {
   plots: number;
   tip: string;
   presets: {label: string; set: Record<string, number>}[];
+}
+
+/** A published wonderflow opened at /w/<id>: shown exactly like the author's, but read-only until it is forked. */
+export interface SharedView {
+  id: string;
+  state: "loading" | "ready" | "missing" | "error";
+  title: string;
+  author: Author;
+  forkedFrom?: ForkRef;
+  updated?: number;             // seconds since epoch (server time)
+  flow?: PublishedFlow;
 }
 
 export interface AppState {
@@ -54,6 +65,9 @@ export interface AppState {
   sessionId: string | null;     // the chat on screen (null until a topic or experiment starts)
   sessions: SessionMeta[];      // chat history, newest first
   historyOpen: boolean;
+  shared: SharedView | null;    // read-only mode: a published wonderflow is on screen
+  forkedFrom: ForkRef | null;   // the chat on screen is a fork of this published wonderflow
+  publishOpen: boolean;         // the Publish dialog
 }
 
 let msgSeq = 0;
@@ -66,6 +80,7 @@ export const useStore = create<AppState>(() => ({
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},
   sessionId: null, sessions: [], historyOpen: false,
+  shared: null, forkedFrom: null, publishOpen: false,
 }));
 
 const set = useStore.setState, get = useStore.getState;
@@ -119,6 +134,12 @@ export function isAncestor(a: string, b: string | null): boolean {
 
 /** The next level and the next proposal use this depth; nothing already built changes. */
 export function setDepth(depth: Depth) { set({depth}); }
+
+/* ---------- read-only (shared) view ---------- */
+export const READ_ONLY = "This is a shared wonderflow — fork it to keep exploring";
+export function readOnly(): boolean { return !!get().shared; }
+/** True (and a toast) when nothing new may be generated because a shared wonderflow is on screen. */
+export function blockedReadOnly(): boolean { if (!get().shared) return false; toast(READ_ONLY); return true; }
 
 /* ---------- small UI bits ---------- */
 let toastN = 0;

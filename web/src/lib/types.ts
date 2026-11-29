@@ -148,3 +148,30 @@ export interface ExplainerSkeleton {
   objects: SkeletonItem[]; processes: SkeletonItem[]; controls: SkeletonItem[];
 }
 export type ExplainerSpec = ExplainerSkeleton & Record<string, unknown>;
+
+/* ---------- published wonderflows (flows.py) ---------- */
+export const SUBJECTS = ["biology", "chemistry", "physics", "earth", "maths", "other"] as const;
+export type Subject = typeof SUBJECTS[number];
+/** Where a forked chat came from. `institution` only when the source's author was a verified educator. */
+export interface ForkRef { id: string; title: string; institution?: string; }
+export interface Author { verified: boolean; institution: string | null; }
+export interface PublishedMeta { title: string; subject: Subject; depth: Depth; levels: number; kind: "original" | "fork"; }
+/** GET /api/flows/<id>. `flow` is the author's SessionData (pictures inline). Times are seconds since epoch. */
+export interface PublishedFlow {
+  id: string;
+  meta: PublishedMeta;
+  flow: import("../app/sessions").SessionData;
+  author: Author;
+  forked_from?: ForkRef;
+  created: number;
+  updated: number;
+}
+export interface PublishRequest {
+  flow: import("../app/sessions").SessionData;
+  meta: {title: string; subject: Subject};
+  id?: string;
+  publisher_key?: string;
+  educator_token?: string;
+  forked_from?: {id: string};
+}
+export interface PublishResponse { id: string; url: string; publisher_key?: string; updated?: boolean; }

@@ -23,9 +23,12 @@ EVIL = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(
 
 def session(**kw):
     s = {"id": "local-1", "topic": "Pendulum", "order": ["n2", "n1"], "cur": "n1", "seq": 3, "depth": "basic",
-         "nodes": {"n1": {"id": "n1", "title": "Bob", "svg": PIC2, "sim": {"vars": [1, 2]}},
-                   "n2": {"id": "n2", "title": "Pendulum", "svg": PIC, "explainer": {"steps": []}},
-                   "n3": {"id": "n3", "title": "No picture yet"}},
+         "nodes": {"n1": {"id": "n1", "parent": "n2", "children": {}, "title": "Bob", "svg": PIC2,
+                          "sim": {"vars": [1, 2]}},
+                   "n2": {"id": "n2", "parent": None, "children": {"part:Bob": "n1", "part:String": "n3"},
+                          "title": "Pendulum", "svg": PIC, "explainer": {"steps": []},
+                          "sources": [{"title": "Wiki", "url": "https://en.wikipedia.org/wiki/Pendulum"}]},
+                   "n3": {"id": "n3", "parent": "n2", "children": {}, "title": "No picture yet"}},
          "messages": [{"role": "user", "text": "<b>hi</b>"}]}
     s.update(kw)
     return s
@@ -164,6 +167,39 @@ class Publish(FlowsBase):
                     {"flow": session(), "meta": {"title": "x" * 81, "subject": "physics"}}):
             self.assertEqual(self.status_of(flows.publish, req, "1.1.1.1"), 400, req)
 
+    def test_node_ids_validated(self):
+        """Review fix: ids are spliced into the viewer's HTML (stage.ts scopeIds prefix) -> plain ids only."""
+        xss = '"><img src=x onerror=alert(document.domain)>'
+        cases = []
+        f = session(); f["nodes"]["n1"]["id"] = xss; cases.append(f)                       # node.id
+        f = session(); f["nodes"][xss] = {"id": xss}; cases.append(f)                        # key == id, both bad
+        f = session(); f["nodes"]["n1"]["id"] = "n9"; cases.append(f)                        # id != key
+        f = session(); del f["nodes"]["n3"]["id"]; cases.append(f)                           # missing id
+        f = session(); f["nodes"]["n1"]["parent"] = xss; cases.append(f)
+        f = session(); f["nodes"]["n2"]["children"]["part:x"] = xss; cases.append(f)
+        f = session(); f["nodes"]["n2"]["children"] = ["n1"]; cases.append(f)
+        f = session(order=["n2", xss]); cases.append(f)
+        f = session(order=["n2", 7]); cases.append(f)
+        f = session(cur=xss); cases.append(f)
+        f = session(cur=["n1"]); cases.append(f)
+        f = session(); f["nodes"]["n1"]["id"] = "n" * 33; cases.append(f)                     # too long
+        f = session(); f["nodes"]["n2"]["sources"] = [{"title": "x", "url": "javascript:alert(1)"}]; cases.append(f)
+        f = session(); f["nodes"]["n2"]["sources"] = [{"title": "x"}]; cases.append(f)
+        f = session(); f["nodes"]["n2"]["sources"] = "https://x"; cases.append(f)
+        for i, f in enumerate(cases):
+            self.assertEqual(self.status_of(self.publish, f, "T", "physics", f"7.7.7.{i}"), 400, i)
+        self.assertEqual(list(self.store.list_flows(verified=False)[0]), [])
+
+    def test_web_style_flow_passes(self):
+        f = session(nodes={f"n{i}": {"id": f"n{i}", "parent": f"n{i - 1}" if i > 1 else None,
+                                     "children": {"part:Next": f"n{i + 1}"} if i < 12 else {}, "title": f"L{i}"}
+                           for i in range(1, 13)},
+                    order=[f"n{i}" for i in range(1, 13)], cur="n12", seq=12)
+        g = flows.get(self.publish(f)["id"])
+        self.assertEqual(g["flow"]["nodes"]["n12"]["parent"], "n11")
+        self.assertEqual(g["flow"]["cur"], "n12")
+        self.assertEqual(flows.get(self.publish(session(cur=None))["id"])["flow"]["cur"], None)
+
     def test_missing_depth_defaults_to_moderate(self):
         f = session()
         del f["depth"]
@@ -173,9 +209,9 @@ class Publish(FlowsBase):
         many = session(nodes={f"n{i}": {"id": f"n{i}"} for i in range(61)}, order=[])
         self.assertEqual(self.status_of(self.publish, many), 413)
         big = '<svg xmlns="http://www.w3.org/2000/svg"><text>' + "x" * (1536 * 1024) + "</text></svg>"
-        self.assertEqual(self.status_of(self.publish, session(nodes={"a": {"svg": big}})), 413)
+        self.assertEqual(self.status_of(self.publish, session(nodes={"a": {"id": "a", "svg": big}}, order=[], cur=None)), 413)
         part = '<svg xmlns="http://www.w3.org/2000/svg"><text>' + "x" * (1400 * 1024) + "</text></svg>"
-        total = session(nodes={f"n{i}": {"svg": part.replace("x", chr(97 + i), 1)} for i in range(6)})
+        total = session(nodes={f"n{i}": {"id": f"n{i}", "svg": part.replace("x", chr(97 + i), 1)} for i in range(6)})
         self.assertEqual(self.status_of(self.publish, total), 413)            # > 8 MB of pictures in total
         text = session(messages=[{"role": "user", "text": "x" * (1024 * 1024)}])
         self.assertEqual(self.status_of(self.publish, text), 413)             # the document itself stays small

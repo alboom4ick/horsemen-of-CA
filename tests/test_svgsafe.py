@@ -7,6 +7,7 @@ import svgsafe
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">{}</svg>'
 SAMPLE = Path(__file__).parent / "fixtures" / "espresso_sample.svg"
+SAMPLES = [SAMPLE, Path(__file__).parent / "fixtures" / "espresso_sample2.svg"]   # 2nd: tspan, transform, xml:space
 
 
 def tags(svg):
@@ -115,7 +116,61 @@ class Attacks(unittest.TestCase):
         self.assertNotIn("<img", out)
 
 
+class RemoteFetches(unittest.TestCase):
+    """Review fix: nothing in a sanitized picture may fetch a remote resource."""
+
+    def clean(self, inner):
+        return svgsafe.clean(SVG.format(inner)).split(">", 1)[1]   # without the root tag (its xmlns is a URL)
+
+    def test_image_set_and_friends_removed(self):
+        out = self.clean('<rect style="background:image-set(&quot;http://x/a.png&quot; 1x)"/>'
+                         '<rect style="background:-webkit-image-set(\'a.png\' 1x)"/>'
+                         '<rect fill="image-set(\'//x/a.png\' 1x)"/>'
+                         '<rect style="background:src(&quot;x.png&quot;)"/>'
+                         '<rect style="@import \'http://x/y.css\'"/>'
+                         '<rect style="content:\'http://x/z\'"/><rect font-family="\'//x/font\'"/>'
+                         '<rect style="fill:red" font-family="Saans, \'Helvetica Neue\', Arial"/>')
+        for word in ("image-set", "src(", "import", "http", "//x"):
+            self.assertNotIn(word, out)
+        self.assertIn('style="fill:red"', out)
+        self.assertIn("font-family=\"Saans, 'Helvetica Neue', Arial\"", out)
+
+    def test_src_in_title_and_desc_is_gone(self):
+        out = self.clean('<title id="t">Pendulum<image src="http://tracker/x"/><img src="http://t/y"/> swing</title>'
+                         '<desc>A <tspan>bob</tspan><image href="#a"/> hangs</desc>')
+        self.assertNotIn("tracker", out)
+        self.assertNotIn("src", out)
+        self.assertNotIn("<image", out)
+        self.assertNotIn("<tspan", out)
+        self.assertIn('<title id="t">Pendulum swing</title>', out)
+        self.assertIn("<desc>A bob hangs</desc>", out)
+
+    def test_attribute_allow_list(self):
+        out = self.clean('<image src="http://t/x" srcset="http://t/y 1x" href="data:image/png;base64,AAAA" width="1"/>'
+                         '<rect formaction="x" background="http://t/z" filter="url(#f)" data-part="bob" aria-label="Bob"'
+                         ' class="c" id="r1" foo="bar"/>')
+        for word in ("src", "srcset", "formaction", "background", "filter", "foo", "http"):
+            self.assertNotIn(word, out)
+        for kept in ('width="1"', 'data-part="bob"', 'aria-label="Bob"', 'class="c"', 'id="r1"', "data:image/png"):
+            self.assertIn(kept, out)
+
+    def test_data_attributes_keep_any_text(self):
+        out = self.clean('<g data-label="Ratio 1:2 // see" aria-label="a: b"/>')
+        self.assertIn('data-label="Ratio 1:2 // see"', out)
+
+
 class EspressoSample(unittest.TestCase):
+    def test_all_samples_keep_tags_attributes_text_and_comments(self):
+        for path in SAMPLES:
+            raw = path.read_text(encoding="utf-8")
+            out = svgsafe.clean(raw)
+            a, b = list(ET.fromstring(raw).iter()), list(ET.fromstring(out).iter())
+            self.assertEqual(len(a), len(b), path.name)
+            for x, y in zip(a, b):
+                self.assertEqual((x.tag, x.attrib, x.text or "", x.tail or ""), (y.tag, y.attrib, y.text or "", y.tail or ""),
+                                 path.name)
+            self.assertEqual(raw.count("<!--"), out.count("<!--"), path.name)
+
     def test_sample_keeps_everything(self):
         raw = SAMPLE.read_text(encoding="utf-8")
         out = svgsafe.clean(raw)

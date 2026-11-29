@@ -34,3 +34,11 @@ class CompilePhysics(unittest.TestCase):
         self.assertEqual(out["presets"], sim["presets"])
         self.assertTrue(all(p["widget"] == "slider" for p in out["params"]))
         self.assertEqual(deepzoom.SIM_VERSION, 10)
+
+    def test_particles(self):
+        sim = compile_to_simspec(load("cellular-respiration-basic"))
+        self.assertEqual(sim["particles"], [{"part": None, "count_from": "n_atp", "color": "#D97757", "motion": "random_walk", "max": 30}])
+    def test_preset_on_state_rejected(self):
+        from explainer import SpecError
+        s = load("pendulum"); s["presets"][0]["set"] = {"theta": 1}
+        with self.assertRaisesRegex(SpecError, "theta"): compile_to_simspec(s)

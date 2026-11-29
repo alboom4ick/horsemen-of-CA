@@ -123,6 +123,7 @@
   "readouts": [
     "period"
   ],
+  "particles": [],
   "challenge": {
     "goal": "Make the period exactly 2 seconds",
     "check": "abs(period - 2) < 0.03"

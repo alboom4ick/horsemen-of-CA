@@ -1,0 +1,74 @@
+/* Journey map, in the app's own language: a light glass panel over the picture, white cards, soft shadows,
+   the accent blue for where you are. Loaded last; overrides the old dark node-editor look in app.css / ux.css. */
+
+/* edge and legend colours, tuned for a light background */
+.l-part,.edge.via-part,.gf .via-part{--c:#EC8A4F}
+.l-option,.edge.via-option,.gf .via-option{--c:#3D74FF}
+.l-question,.edge.via-question,.gf .via-question{--c:#9B6BE0}
+.l-out,.edge.via-out,.gf .via-out{--c:#12A37A}
+.gf .via-start,.gf .via-experiment{--c:var(--faint)}
+
+/* panel */
+#journey{background:color-mix(in srgb,var(--panel) 93%,transparent);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
+  border:1px solid var(--border);border-radius:20px;
+  box-shadow:0 24px 60px rgba(11,21,51,.14),0 2px 6px rgba(11,21,51,.06)}
+body.journey-closed #journey{border:1px solid var(--border)}
+
+/* header */
+.jhead{height:44px;gap:14px;padding:0 8px 0 16px;background:transparent;border-bottom:1px solid var(--border);color:var(--muted);font-size:12.5px}
+.jhead .jt{display:flex;align-items:center;gap:7px;color:var(--text);font-weight:600;font-size:14px;letter-spacing:-.01em}
+.jhead .jt .i{color:var(--accent-2);width:17px;height:17px}
+.jhead .legs{display:flex;align-items:center;gap:12px;min-width:0;overflow:hidden}
+.jhead .leg{gap:6px;color:var(--muted);white-space:nowrap}
+.jhead .leg i{width:8px;height:8px;border-radius:50%}
+#gcount{color:var(--faint);font:12px var(--sans)}
+.jhead .jbtn{display:flex;align-items:center;gap:5px;border:1px solid var(--border);background:var(--panel);color:var(--muted);border-radius:999px;padding:4px 12px;font-size:12.5px;
+  transition:color .15s,border-color .15s,background .15s}
+.jhead .jbtn:hover{background:var(--panel);color:var(--text);border-color:var(--faint)}
+.jhead .jbtn.ic{padding:4px 6px;border-color:transparent;background:transparent}
+.jhead .jbtn.ic:hover{background:var(--hover);border-color:transparent}
+.jhead .jbtn .down{transform:rotate(90deg)}
+
+/* canvas: the app's background with a faint dot grid */
+#gview{background-color:color-mix(in srgb,var(--bg) 55%,transparent);
+  background-image:radial-gradient(color-mix(in srgb,var(--faint) 45%,transparent) 1px,transparent 1.2px);background-size:20px 20px}
+#gempty{color:var(--faint)}
+
+/* edges */
+.edge{stroke-width:2;opacity:.3}
+.edge.onpath{opacity:.9;stroke-width:2.4}
+.edge.pending{opacity:.7}
+
+/* nodes: white cards */
+.gn{background:var(--panel);border:1px solid var(--border);border-radius:14px;color:var(--text);
+  box-shadow:0 1px 2px rgba(11,21,51,.05),0 6px 18px rgba(0,50,180,.06);
+  transition:border-color .15s,box-shadow .2s var(--ease),transform .2s var(--ease)}
+.gn:hover{border-color:var(--faint);transform:translateY(-2px);box-shadow:0 2px 4px rgba(11,21,51,.06),0 12px 28px rgba(0,50,180,.1)}
+.gn.onpath{border-color:color-mix(in srgb,var(--accent) 30%,var(--border))}
+.gn.cur{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent),0 10px 26px rgba(0,50,180,.14)}
+.gn.pending{border-style:dashed;background:color-mix(in srgb,var(--panel) 70%,transparent)}
+.gn.pending:hover{transform:none}
+.gn .port{width:8px;height:8px;margin-top:-4px;background:var(--panel);border:2px solid var(--border)}
+.gn .port.in{left:-5px}.gn .port.out{right:-5px}
+.gn.onpath .port{border-color:color-mix(in srgb,var(--accent) 40%,var(--border))}
+.gn.cur .port{border-color:var(--accent);background:var(--accent)}
+
+.gh{gap:6px;padding:7px 10px 5px;font:500 12px var(--sans)}
+.gh .num{font:600 10px var(--sans);color:var(--muted);background:var(--hover);border-radius:999px;padding:1px 6px;font-variant-numeric:tabular-nums}
+.gn.cur .gh .num{background:var(--accent);color:#fff}
+.gn.cur .gh .t{color:var(--accent-2)}
+.gh .vok,.gh .vwarn{display:grid;place-items:center}
+.gh .vok .i,.gh .vwarn .i{width:13px;height:13px}
+.gh .vok{color:var(--ok)}.gh .vwarn{color:var(--faint)}
+
+.gthumb{margin:0 8px;border-radius:9px;background:#F7F9FF;border:1px solid color-mix(in srgb,var(--border) 70%,transparent)}
+.gn.pending .gthumb{background:linear-gradient(100deg,var(--hover) 30%,color-mix(in srgb,var(--panel) 80%,var(--hover)) 50%,var(--hover) 70%);background-size:220% 100%;animation:jshimmer 1.4s linear infinite}
+@keyframes jshimmer{to{background-position:-120% 0}}
+.gwait{color:var(--muted);font-size:11.5px}
+
+.gf{padding:5px 10px 7px;font:11px var(--sans);color:var(--faint)}
+.gf .via{display:flex;align-items:center;gap:5px;color:var(--muted)}
+.gf .via i{width:6px;height:6px;border-radius:50%;background:var(--c,var(--faint))}
+
+@media (prefers-reduced-motion:reduce){.gn,.gn:hover{transition:none;transform:none}.gn.pending .gthumb{animation:none}}
+@media (max-width:900px){.jhead .legs{display:none}}

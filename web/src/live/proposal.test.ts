@@ -1,7 +1,7 @@
 import {describe, expect, it} from "vitest";
 import type {ExplainerSkeleton, LevelNode} from "../lib/types";
 import {readFileSync} from "node:fs";
-import {canBuild, compileRequest, leaveOut, lockedNote, needsVectorParts, normalizeSkeleton, REBUILD_LABEL, removeItem} from "./proposal";
+import {canBuild, compileRequest, leaveOut, lockedNote, needsVectorParts, normalizeSkeleton, REBUILD_LABEL, removeItem, sendsToRebuild} from "./proposal";
 
 const sk = (): ExplainerSkeleton => ({
   meta: {topic: "cellular respiration", title: "Cellular respiration", domain: "biology", level: "intro", depth: "moderate"},
@@ -107,5 +107,20 @@ describe("LIVE request guards", () => {
     expect(text).toContain(REBUILD_LABEL);
     const panel = readFileSync(new URL("../components/LivePanel.tsx", import.meta.url), "utf8");
     expect(panel).toContain("{REBUILD_LABEL}");
+  });
+  it("the server writes the Rebuild sentence into the what-if reply; the client does not post it a second time", () => {
+    const server = readFileSync(new URL("../../../deepzoom.py", import.meta.url), "utf8");
+    expect(server).toContain("Choose “" + REBUILD_LABEL + "”");
+    const ctl = readFileSync(new URL("./liveController.ts", import.meta.url), "utf8");
+    expect(ctl).not.toContain("lockedNote(");
+  });
+  it("a what-if that sends the learner to Rebuild keeps the question as the next plan's wish, for new parts and new events", () => {
+    const server = readFileSync(new URL("../../../deepzoom.py", import.meta.url), "utf8");
+    const events = "Changing the model's events needs a new plan: choose “" + REBUILD_LABEL + "” for that.";
+    expect(server).toContain(events);   // the events case comes back without needs_approval, only this sentence
+    expect(sendsToRebuild({say: "Done. " + events}, true)).toBe(true);
+    expect(sendsToRebuild({say: "I can't add that yet.", needs_approval: ["v_drag"]}, true)).toBe(true);
+    expect(sendsToRebuild({say: "Gravity is now 1.62 m/s²."}, true)).toBe(false);
+    expect(sendsToRebuild({say: "Press " + REBUILD_LABEL}, false)).toBe(false);   // an unlocked model changes itself
   });
 });

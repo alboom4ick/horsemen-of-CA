@@ -34,8 +34,8 @@ the picture's own vector parts:
 ### Experiments designed by AI
 
 Type `experiment: a cannonball fired from a cliff` (or pick one on the start screen, or press **🧪 experiments** for
-three ideas that fit the current level). Gemini designs the setup, Espresso draws it, Gemini models it, and about
-20 seconds later you are dragging it around.
+three ideas that fit the current level). Gemini designs the setup, Espresso draws it, Gemini proposes a plan for the
+model; press **Build it** on the plan and about 20–40 seconds later you are dragging it around.
 
 ### Depth and the explainer card
 
@@ -46,7 +46,8 @@ Pressing **Bring it to life** no longer builds blindly: Gemini first *proposes* 
 which processes run, which controls you get). A **proposal card** shows it, you trim or leave things out, then
 **approve** it with **Build it**; only then is the model *compiled* into a running simulation. The approved skeleton
 is locked: the compiled model must contain every object, process and control you approved and nothing else, and
-everything you left out stays out (checked as whole words in labels and narration). Pictures without separate vector
+everything you left out stays out (checked as whole words in labels, narration, the title, goals, the challenge, what-if
+chips, presets, plot titles and arrow labels). Pictures without separate vector
 parts work too; the molecules are then drawn over the whole picture. A "what if…" that would need new parts of the
 model says so instead of adding them: choose **↻ Rebuild model** and approve a new plan that includes them.
 
@@ -56,21 +57,29 @@ model says so instead of adding them: choose **↻ Rebuild model** and approve a
 Espresso SVG (drawn once)
    │ browser: index the named parts  (<g data-part="bob">, shape comments) → geometry in SVG units
    ▼
-POST /api/simulate {parts, viewBox, PNG}  →  Gemini  →  SimSpec (JSON)  →  validated on the server
+POST /api/explainer/propose {parts, depth}  →  Gemini  →  skeleton  →  proposal card (learner trims, Build it)
    ▼
-browser: RK4 integrator → bindings move/rotate/scale/recolour the SVG parts → plots, arrows, trails
+POST /api/explainer/compile {skeleton, parts, viewBox, PNG}  →  Gemini  →  ExplainerSpec
+   │ server: validate_explainer → compile_to_simspec → validate_spec   (one repair round with the errors)
+   ▼
+browser: RK4 integrator → bindings move/rotate/scale/recolour the SVG parts → particles, plots, arrows, trails
 ```
+
+`/api/simulate` (picture → SimSpec in one step, no plan) is still used by the classic page at `/classic`.
 
 - A **SimSpec** is data, not code: state variables, parameters, ODEs, instant events (bounces, stops), and bindings
   from the model to the picture's parts (`translateX/Y`, `rotate`, `scale`, `opacity`, `fill`, `dashFlow`, flows of
   particles along a path).
 - Expressions are parsed by a small whitelisted evaluator, identical on the server (validation) and in the browser
   (execution). There is **no `eval` / `new Function`** anywhere; model output can only name declared variables and a
-  fixed list of math functions. An invalid SimSpec is sent back to Gemini once with the error, then trimmed.
+  fixed list of math functions. An invalid explainer is sent back to Gemini once with the validator's errors.
 - The pose Espresso drew is the reference pose, and Gemini only states the on-screen direction in which a part moves
   when its quantity grows; the engine derives the sign. That keeps y-down / clockwise mistakes out of the picture.
 - Dragging is generic: the pointer pulls on whichever state variable (or parameter) moves the grabbed part.
-- Espresso is called **once per scene**; all motion is client-side at 60 fps. SVG and SimSpec are cached on disk.
+- Espresso is called **once per scene**; all motion is client-side at 60 fps. SVGs and explainers are cached on disk;
+  a cached explainer is compiled again on every read, so compiler fixes reach old caches.
+- Events (bounces, stops, counters) apply their `set` at every step while `when` is true, and speak only when `when`
+  becomes true; to time something once per swing the model uses a state flag (see the compile prompt).
 - Parts that ride on other parts are **attached** (`rigid` or `pin`): the motion is bound once, on the carrier, and
   the weights on a see-saw or the arrows on a beam stay connected at every angle.
 
@@ -111,23 +120,29 @@ TAVILY_API_KEY=...       # optional: web facts + sources for every level
 ```
 
 Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
-for the interactive LIVE requests), `DEEPZOOM_VOICE` (`browser` keeps the browser's voice even with a Gradium key),
+for the interactive LIVE requests), `GEMINI_LEVEL_THINKING` (default `low`: a level is planned in ~10 s instead of
+20–40 s; set it empty for the model default), `DEEPZOOM_VOICE` (`browser` keeps the browser's voice even with a Gradium key),
 `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
 a browser tab on start).
 
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests -t . -v     # server: validators, compile, API (no network)
-cd web && npm test                                # frontend: engine, explainers through the RK4 integrator
+python3 -m unittest discover -s tests -t . -v     # server: HTTP layer, validators, compile, what-if, API (no network)
+cd web && npm test                                # frontend: controller routing, engine, narrator, sanitizer, RK4
 python3 tests/live_smoke.py                       # needs GEMINI_API_KEY; makes real API calls
 ```
 
 `tests/live_smoke.py` proposes and compiles 3 topics at Basic and Deep (6 runs) against the real model and prints
 process types, number of quantities, seconds and Gemini calls per compile (2 = a repair retry was needed).
-It is not part of `discover`.
+It is not part of `discover`. It also runs every compiled model for 30 s and fails on non-finite values or negative
+counts. `tests/fixtures/expr_corpus.json` is read by both the Python and the browser tests, so the server's expression
+checker can never accept something the browser evaluator rejects.
 
-Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
+Keys never reach the browser (and are scrubbed from error messages). The server only answers requests whose `Host` and
+`Origin` are local and whose POST body is `application/json`, so other web pages cannot spend your keys through
+`localhost`. `/api/*` has request size limits and a rate limit; Espresso SVG is sanitized on the server and again in the
+browser before it is shown, and the React page is served with a Content-Security-Policy.
 
 ## Frontend: React + TypeScript (`web/`)
 
@@ -159,7 +174,7 @@ Where things are:
 | `web/src/store/store.ts` | App state (nodes, chat messages, status, player, live) |
 | `web/src/app/sessions.ts`, `web/src/lib/db.ts` | Chat history: every topic and experiment is a chat, saved in the browser (IndexedDB) |
 | `web/src/lib/` | API client, types, helpers |
-| `web/src/styles/` | CSS, carried over 1:1 from the original page |
+| `web/src/styles/` | CSS, carried over from the original page; `responsive.css` stacks picture and chat on phones and gives LIVE most of the screen |
 
 To work in parallel without conflicts: one feature per short branch from `main`, `git pull` before you start.
 

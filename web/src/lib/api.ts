@@ -4,11 +4,34 @@ import type {
   WhatIfResponse,
 } from "./types";
 
+// A hung upstream call must not hold `busy` (which blocks every other action) for many minutes. Just above the server's
+// own worst case: one Gemini call is up to ~120 s, /api/draw has a ~150 s deadline, and propose/compile/what-if/simulate
+// may make a second (repair) Gemini call. AbortController + setTimeout, so older Safari works too.
+export const TOO_LONG = "This took too long — please try again.";
+const REPAIR = ["/api/explainer/propose", "/api/explainer/compile", "/api/whatif", "/api/simulate"];
+const timeoutFor = (path: string) => (REPAIR.includes(path) ? 250_000 : path === "/api/draw" ? 160_000 : 130_000);
+let leaving = new AbortController();
+
+/** The learner left the chat on screen: drop every request still running. Its caller is abandoned (the promise never
+    settles), so nothing it would write lands in the next chat; leaveChat() releases busy/status/live.loading itself. */
+export function abortAll() { leaving.abort(); leaving = new AbortController(); }
+
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-  const d = await r.json().catch(() => ({error: r.statusText}));
-  if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
-  return d as T;
+  const left = leaving.signal, ac = new AbortController(), drop = () => ac.abort();
+  let late = false;
+  const timer = setTimeout(() => { late = true; ac.abort(); }, timeoutFor(path));
+  left.addEventListener("abort", drop);
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal: ac.signal});
+    const d = await r.json().catch(() => ({error: r.statusText}));
+    if (ac.signal.aborted) throw new Error("aborted");   // aborted while reading the body (the json catch above hides it)
+    if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+    return d as T;
+  } catch (e) {
+    if (left.aborted) return new Promise<T>(() => {});
+    if (late) throw new Error(TOO_LONG);
+    throw e;
+  } finally { clearTimeout(timer); left.removeEventListener("abort", drop); }
 }
 
 export const api = {
@@ -26,12 +49,18 @@ export const api = {
   explainerCompile: (b: Record<string, unknown>) => post<{explainer: ExplainerSpec; sim: SimSpec}>("/api/explainer/compile", b),
   /** Gradium speech recognition: a WAV of one spoken question -> text. `words` are boosted (the picture's labels). */
   stt: async (audio: Blob, words: string[]) => {
-    const r = await fetch("/api/stt?kw=" + encodeURIComponent(words.join(",")), {method: "POST", headers: {"Content-Type": "audio/wav"}, body: audio});
-    const d = await r.json().catch(() => ({error: r.statusText}));
-    if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
-    return (d as {text: string}).text;
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutFor("/api/stt"));
+    try {
+      const r = await fetch("/api/stt?kw=" + encodeURIComponent(words.join(",")), {method: "POST", headers: {"Content-Type": "audio/wav"}, body: audio, signal: ac.signal});
+      const d = await r.json().catch(() => ({error: r.statusText}));
+      if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+      return (d as {text: string}).text;
+    } catch (e) { throw ac.signal.aborted ? new Error(TOO_LONG) : e; }
+    finally { clearTimeout(timer); }
   },
-  tts: (text: string) =>
-    fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})})
-      .then(r => (r.ok ? r.blob() : null)).catch(() => null),
+  tts: (text: string) => {
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), timeoutFor("/api/tts"));
+    return fetch("/api/tts", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text}), signal: ac.signal})
+      .then(r => (r.ok ? r.blob() : null)).catch(() => null).finally(() => clearTimeout(timer));
+  },
 };

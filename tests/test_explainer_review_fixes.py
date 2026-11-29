@@ -5,9 +5,8 @@ from unittest import mock
 import deepzoom
 import explainer
 from explainer import SpecError, check_lock, compile_to_simspec, validate_explainer, validate_skeleton
-from tests.test_explainer_api import RESP, SKEL, fake
+from tests.test_explainer_api import EX, FX, RESP, SKEL, fake   # EX/FX: absolute, built from the file's location
 
-EX = Path("docs/explainer-spec/examples")
 def load(n): return json.loads((EX / f"{n}.json").read_text())
 def sk(): return copy.deepcopy(SKEL)
 def resp(): return copy.deepcopy(RESP)
@@ -163,7 +162,19 @@ class CompileInputs(TempCache):
     def test_compile_without_parts_ok(self):
         with fake(resp()):
             r = deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "x6", "fresh": True})
-        self.assertTrue(r["sim"]["particles"] or r["sim"]["readouts"] or r["sim"]["state"])
+        # no parts: no bindings, no particle pinned to a part, and the 'no valid binding' rule does not trip (C4)
+        self.assertEqual(r["sim"]["bindings"], [])
+        self.assertTrue(r["sim"]["particles"])
+        self.assertTrue(all(p["part"] is None for p in r["sim"]["particles"]))
+        self.assertIn("n_atp", r["sim"]["equations"])
+    def test_compile_with_parts_but_nothing_bound_ok(self):
+        # an explainer on a picture whose parts the model did not bind still compiles: need_binding=False (C4). Nothing
+        # may animate here (no particles either), or the 'no valid binding' rule would never trip and the test pins nothing
+        a = resp(); a["views"]["particles"] = []
+        with fake(a, a):
+            r = deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [{"key": "cell", "name": "Cell"}], "key": "x8", "fresh": True})
+        self.assertEqual([r["sim"][k] for k in ("bindings", "particles", "flows", "vectors")], [[], [], [], []])
+        self.assertIn("n_atp", r["sim"]["equations"])
     def test_compile_cache_goes_to_patched_dir(self):
         with fake(resp()):
             deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "x7"})
@@ -191,7 +202,7 @@ class Caps(unittest.TestCase):
 
 class WhatIfWording(TempCache):
     def test_locked_whatif_names_the_real_button(self):
-        sim = json.loads(Path("tests/fixtures/cellular-respiration.simspec.json").read_text())
+        sim = json.loads((FX / "cellular-respiration.simspec.json").read_text())
         ans = {"say": "Adding lactate.", "patch": {"state": [{"id": "n_lactate", "label": "Lactate", "init": 0}]}}
         with fake(ans): r = deepzoom.api_whatif({"spec": sim, "parts": [], "question": "add lactate", "locked": True})
         self.assertIn("Rebuild model", r["say"])

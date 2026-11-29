@@ -1,11 +1,17 @@
-"""Test-only SimSpec runner: Euler integration with an expression evaluator that mirrors web/src/live/expr.ts.
+"""Test-only SimSpec runner: Euler integration with an expression evaluator that follows web/src/live/expr.ts.
 
-Recursive descent with the browser's precedence (ternary < || < && < comparison < + - < * / % < unary - + ! < ^)
-and the same function table. Nothing is evaluated with Python's eval."""
+The evaluator has the browser's grammar and precedence (ternary < || < && < comparison < + - < * / % < unary - + ! < ^),
+its ASCII-only tokens and JS number semantics (ln(0) = -Infinity, exp overflow = Infinity, min/max with NaN = NaN, ...).
+tests/fixtures/expr_corpus.json pins this against expr.ts (tests/test_expr_corpus.py and web/src/live/expr.test.ts).
+The integrator is NOT the browser's: Euler here, RK4 with a non-finite rollback there. run(track_min=True) therefore
+fails on a non-finite state, where the browser would reset the run. Nothing is evaluated with Python's eval."""
 import math
 import re
 
-TOKEN = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|&&|\|\||[-+*/%^()<>!?:,])")
+# JS \s (and String.prototype.trim): WhiteSpace + LineTerminator. JS \d and \w are ASCII-only (no u flag in expr.ts).
+JS_WS = "\t\n\x0b\x0c\r   " + "".join(chr(c) for c in range(0x2000, 0x200b)) + "    　﻿"
+TOKEN = re.compile("[" + JS_WS + "]*(" + r"[0-9]+\.?[0-9]*(?:[eE][+-]?[0-9]+)?|\.[0-9]+|[A-Za-z_][A-Za-z0-9_]*"
+                   r"|<=|>=|==|!=|&&|\|\||[-+*/%^()<>!?:,])")
 NAN, INF = float("nan"), float("inf")
 
 
@@ -13,8 +19,12 @@ def _truthy(x):   # JS truthiness of a number: NaN and 0 are false
     return x == x and x != 0
 
 
-def _safe(f):
+def _safe(f, n=None):
+    """A Math.* call: n fixed arguments (missing ones are undefined -> NaN, extra ones are ignored, as in JS), and any
+    Python domain error becomes NaN."""
     def g(*a):
+        if n is not None:
+            a = (list(a) + [NAN] * n)[:n]
         try:
             return float(f(*a))
         except (ValueError, ZeroDivisionError, OverflowError, TypeError):
@@ -28,31 +38,68 @@ def _div(a, b):
     return a / b
 
 
-def _mod(a, b):   # JS %: result has the sign of the dividend
-    return NAN if b == 0 else math.fmod(a, b)
+def _mod(a, b):   # JS %: result has the sign of the dividend; Infinity % x and x % 0 are NaN (fmod raises on inf)
+    try:
+        return NAN if b == 0 else math.fmod(a, b)
+    except ValueError:
+        return NAN
 
 
-def _pow(a, b):
+def _pow(a, b):   # Math.pow
+    if b != b or (math.isinf(b) and abs(a) == 1):
+        return NAN   # JS: a NaN exponent and (±1)^±Infinity are NaN (Python says 1.0)
+    if b == 0:
+        return 1.0
+    odd = math.isfinite(b) and b.is_integer() and math.fmod(b, 2) != 0
     try:
         r = a ** b
-        return NAN if isinstance(r, complex) else float(r)
-    except ZeroDivisionError:
-        return INF
-    except OverflowError:
-        return INF
+    except ZeroDivisionError:   # 0^negative: the sign of zero survives an odd exponent
+        return -INF if odd and math.copysign(1, a) < 0 else INF
+    except OverflowError:   # (-10)^401 is -Infinity in JS
+        return -INF if odd and a < 0 else INF
+    return NAN if isinstance(r, complex) else float(r)
 
 
 def _sign(x):
     return x if x != x or x == 0 else (1.0 if x > 0 else -1.0)
 
 
-FN = {k: _safe(f) for k, f in {
-    "sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
-    "atan2": math.atan2, "sqrt": math.sqrt, "abs": abs, "exp": math.exp, "ln": math.log, "log": math.log,
-    "log10": math.log10, "min": lambda *a: min(a) if a else INF, "max": lambda *a: max(a) if a else -INF,
-    "pow": _pow, "sign": _sign, "floor": math.floor, "ceil": math.ceil, "round": lambda x: math.floor(x + 0.5),
-    "hypot": math.hypot, "clamp": lambda x, a, b: min(max(x, a), b), "step": lambda x: 1 if x > 0 else 0,
-    "deg": lambda x: x * 180 / math.pi, "rad": lambda x: x * math.pi / 180}.items()}
+def _ln(f):   # Math.log(0) is -Infinity; Python raises
+    return lambda x: -INF if x == 0 else f(x)
+
+
+def _exp(x):
+    try:
+        return math.exp(x)
+    except OverflowError:
+        return INF
+
+
+def _whole(f):   # floor/ceil/round pass ±Infinity and NaN through; Python raises
+    return lambda x: x if not math.isfinite(x) else float(f(x))
+
+
+def _round(x):   # Math.round: ties go up, and 0.49999999999999994 rounds to 0 (floor(x + 0.5) would give 1)
+    r = math.floor(x)
+    return r + 1 if x - r >= 0.5 else r
+
+
+def _min(*a):   # Math.min/max: any NaN argument gives NaN (Python's min ignores a NaN that is not first)
+    return NAN if any(x != x for x in a) else (min(a) if a else INF)
+
+
+def _max(*a):
+    return NAN if any(x != x for x in a) else (max(a) if a else -INF)
+
+
+FN = {k: _safe(f, n) for k, (f, n) in {
+    "sin": (math.sin, 1), "cos": (math.cos, 1), "tan": (math.tan, 1), "asin": (math.asin, 1), "acos": (math.acos, 1),
+    "atan": (math.atan, 1), "atan2": (math.atan2, 2), "sqrt": (math.sqrt, 1), "abs": (abs, 1), "exp": (_exp, 1),
+    "ln": (_ln(math.log), 1), "log": (_ln(math.log), 1), "log10": (_ln(math.log10), 1), "min": (_min, None),
+    "max": (_max, None), "pow": (_pow, 2), "sign": (_sign, 1), "floor": (_whole(math.floor), 1),
+    "ceil": (_whole(math.ceil), 1), "round": (_whole(_round), 1), "hypot": (math.hypot, None),
+    "clamp": (lambda x, a, b: _min(_max(x, a), b), 3), "step": (lambda x: 1 if x > 0 else 0, 1),
+    "deg": (lambda x: x * 180 / math.pi, 1), "rad": (lambda x: x * math.pi / 180, 1)}.items()}
 CMP = {"<": lambda a, b: a < b, ">": lambda a, b: a > b, "<=": lambda a, b: a <= b, ">=": lambda a, b: a >= b,
        "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
 
@@ -64,7 +111,7 @@ def compile_expr(src):
     while i < len(s):
         m = TOKEN.match(s, i)
         if not m:
-            if not s[i:].strip():
+            if not s[i:].strip(JS_WS):   # JS trim(), not Python's strip (which also drops \x1c-\x1f and \x85)
                 break
             raise ValueError(f"cannot read {s[i:i + 10]!r} in {s}")
         tok.append(m.group(1))
@@ -187,7 +234,9 @@ def compile_expr(src):
 
 
 def run(sim, seconds, h=0.01, set_params=None, track_min=False):
-    """Integrates a SimSpec for `seconds` with Euler steps of `h` and returns the final env (ids -> values)."""
+    """Integrates a SimSpec for `seconds` with Euler steps of `h` and returns the final env (ids -> values).
+    track_min=True also records each state's minimum in env["__min__"] and raises AssertionError as soon as a state is
+    NaN or infinite: min() would silently skip a NaN, so a model that ran away would still look never-negative."""
     ids = [s["id"] for s in sim["state"]]
     eqs = [compile_expr(sim["equations"].get(i, "0")) for i in ids]
     derived = [(d["id"], compile_expr(d["expr"])) for d in sim.get("derived", [])]
@@ -205,6 +254,8 @@ def run(sim, seconds, h=0.01, set_params=None, track_min=False):
 
     derive()
     mins = {i: env[i] for i in ids}
+    if track_min and not all(math.isfinite(v) for v in mins.values()):
+        raise AssertionError(f"non-finite initial state {mins}")
     for _ in range(int(round(seconds / h))):
         rates = [f(env) for f in eqs]
         for i, r in zip(ids, rates):
@@ -220,6 +271,8 @@ def run(sim, seconds, h=0.01, set_params=None, track_min=False):
                 derive()
         if track_min:
             for i in ids:
+                if not math.isfinite(env[i]):
+                    raise AssertionError(f"non-finite state {i} = {env[i]} at t = {env['t']:.2f}")
                 mins[i] = min(mins[i], env[i])
     if track_min:
         env["__min__"] = mins

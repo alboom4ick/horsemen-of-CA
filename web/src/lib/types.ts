@@ -51,6 +51,7 @@ export interface LevelNode {
   // explainer pipeline
   skeleton?: ExplainerSkeleton | null;
   explainer?: ExplainerSpec | null;
+  want?: string;                 // a locked "what if…" that needs new parts: sent with the next proposal, cleared after a build
   // zoom-out bookkeeping: the label of the child we came from
   childLabel?: string;
   childId?: string;
@@ -96,7 +97,7 @@ export interface ExperimentOption {
 /* ---------- LIVE: the simulation spec Gemini returns (validated on the server) ---------- */
 export type Widget = "slider" | "toggle" | "select" | "stepper";
 export interface SimParam { id: string; label: string; unit?: string; value: number; min: number; max: number; widget?: Widget; options?: string[]; }
-export interface SimParticles { part: string | null; count_from: string; color: string; motion: "random_walk" | "drift" | "still"; max: number; }
+export interface SimParticles { part: string | null; count_from: string; color: string; motion: "random_walk" | "drift" | "still"; max: number; label?: string; }
 export interface SimState { id: string; label?: string; unit?: string; init: number; }
 export interface SimDerived { id: string; label?: string; unit?: string; expr: string; }
 export interface SimBinding {
@@ -137,6 +138,7 @@ export interface WhatIfResponse {
   restart?: boolean;
   state?: Record<string, number>;
   needs_approval?: string[];    // locked what-if: ids the approved explainer does not have
+  applied?: boolean;            // false: Gemini's change was rejected, and `say` says so honestly
 }
 
 export type Depth = "basic" | "moderate" | "deep";

@@ -17,7 +17,7 @@ export function StartScreen() {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!started) { setTopic(""); input.current?.focus(); } }, [started]);
   return (
-    <div id="start" className={started ? "gone" : ""}>
+    <div id="start" className={started ? "gone" : ""} inert={started}>
       <Glass />
       <div className="wordmark"><Wordmark /></div>
       <h1>What do you want to explore?</h1>

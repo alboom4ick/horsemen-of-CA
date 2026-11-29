@@ -33,6 +33,7 @@
 
 <p align="center">
   <a href="#-60-seconds-for-judges">For judges</a> ·
+  <a href="#-ready-made-wonderflows-from-verified-educators">Verified gallery</a> ·
   <a href="#-see-it-in-action">Examples</a> ·
   <a href="#-partner-technologies-where-and-how">Partner tech</a> ·
   <a href="#-architecture">Architecture</a> ·
@@ -78,8 +79,178 @@ cloud image) · React 19 + TypeScript front end · **383 Python tests + 139 fron
 output is data, checked by a whitelisted expression validator that is identical on server and browser · keys never reach
 the browser.
 
+🎓 **No time to type? Open a [ready-made wonderflow from a verified educator](#-ready-made-wonderflows-from-verified-educators)**
+(one click, nothing to generate).
+
 ▶ **Demo walkthrough video:** [`web/src/assets/how-to.mp4`](web/src/assets/how-to.mp4) (the same one-minute screen
 recording the app shows on first visit).
+
+---
+
+## 🎓 Ready-made wonderflows from verified educators
+
+These study flows were made in wonderflow and published by educators who verified their university address with
+**Vonage**. They live in the public gallery at **[/verified](https://wonderflow-tpru7igijq-ey.a.run.app/verified)**.
+Click a picture to open the flow: every level with its picture and narration loads at once, nothing is generated or
+spent. The two physics flows carry their **simulation inside**: press **⚡ Bring it to life** and it starts instantly. Every picture below is the original
+**F13 Espresso SVG**, served live from our Cloud Run service. What is inside each flow is listed under the table.
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/abfc8678u5"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/e0a120a558c859bbbcc5eb7e2e9c6f9c44950756d4e8f90ba38b7b6dfec86719" height="170" alt="A simple pendulum"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/abfc8678u5"><b>A simple pendulum</b></a><br>
+      <sub>Physics · Moderate · 1 level</sub><br>
+      <sub>✔ Verified · hof-university.de</sub><br>
+      <sub>⚡ Live simulation included</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/92gulfi08t"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/7c21fadfd53d2455a5b7422a8feedfa7bf2b89d437d55d17d0861bead0eba2d4" height="170" alt="Earth and satellite"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/92gulfi08t"><b>Earth and satellite</b></a><br>
+      <sub>Physics · Moderate · 1 level</sub><br>
+      <sub>✔ Verified · stud.satbayev.university</sub><br>
+      <sub>⚡ Live orbit simulation included</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/fagt48bcib"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/2ad58cb741783aec896e33fe926fdf4ac66aeb1e6c3850427a310424450d905a" height="170" alt="A black hole"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/fagt48bcib"><b>A black hole</b></a><br>
+      <sub>Physics · Deep research · 8 levels</sub><br>
+      <sub>✔ Verified · hof-university.de</sub><br>
+      <sub>From the accretion disk to the photon ring</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/gcpyp7dx6j"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/4abca7d32ad28d80effe951a318d4a1d4aaf182476ae1920973cd618f038fac4" height="170" alt="How oil is processed"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/gcpyp7dx6j"><b>How oil is processed</b></a><br>
+      <sub>Earth science · Deep research · 6 levels</sub><br>
+      <sub>✔ Verified · hof-university.de</sub><br>
+      <sub>Fractional distillation, column to products</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/grwg96yqi5"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/97e1f24456e092f4dd5eebcd37bd08aa3cde7f804ecbe7780a897702590db975" height="170" alt="Who was Napoleon Bonaparte"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/grwg96yqi5"><b>Who was Napoleon Bonaparte?</b></a><br>
+      <sub>History · Moderate · 7 levels</sub><br>
+      <sub>✔ Verified · hof-university.de</sub><br>
+      <sub>Not only science: history works too</sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/9uetxgtqs4"><img src="https://wonderflow-tpru7igijq-ey.a.run.app/api/pictures/be83350ad2204d858613ab84748549adb2c34959932b1f1a89be307d0bcfc6a8" height="170" alt="How to make tiramisu"></a><br>
+      <a href="https://wonderflow-tpru7igijq-ey.a.run.app/w/9uetxgtqs4"><b>How to make tiramisu</b></a><br>
+      <sub>Everyday · Moderate · 7 levels</sub><br>
+      <sub>✔ Verified · hof-university.de</sub><br>
+      <sub>Layer by layer, zoom into every ingredient</sub>
+    </td>
+  </tr>
+</table>
+
+### What is inside each flow
+
+<details open>
+<summary><b>⚡ A simple pendulum</b>: a ready-to-play simulation</summary>
+
+> *"Watch how gravity pulls this pendulum back and forth in a steady rhythm. The time for one full swing depends on the
+> length of the string and the strength of gravity, not on how heavy the bob is."*
+
+| | |
+|---|---|
+| **Sliders** | String length (1 m) · Gravity (9.81 m/s²) · Bob mass (1 kg) · Damping (0.02 1/s) |
+| **Presets** | Earth default · Moon gravity · Heavy bob · Short and damped |
+| **Live** | plot of swing angle over time; readouts: angle, measured period, theoretical period |
+| **Ask "what if…"** | *What happens to the period if you quadruple the string length?* · *Does a 0.1 kg → 5 kg bob change the period?* · *How does Moon gravity (1.62 m/s²) affect its rhythm?* |
+| **Challenge** | With Earth gravity and no damping, tune the string length to a 2.00 s period (± 0.05 s). The engine checks it. |
+
+</details>
+
+<details open>
+<summary><b>⚡ Earth and satellite</b>: a live gravitational orbit</summary>
+
+> *"Watch how gravity keeps the Moon circling the Earth. Newton's law of universal gravitation says both bodies pull on
+> each other with a force that grows weaker with distance."*
+
+| | |
+|---|---|
+| **Sliders** | Earth mass (5.97 × 10²⁴ kg) · Initial Moon speed (1022 m/s) · Initial distance (384 400 km) · Simulation speed |
+| **Presets** | Circular orbit · Elliptical orbit · Escape trajectory · Impact course |
+| **Live** | plot of orbital distance and speed; readouts: distance, speed, gravitational force |
+| **Ask "what if…"** | *What happens to the orbit if you double Earth's mass?* · *How fast must the Moon move to escape Earth's gravity?* |
+| **Challenge** | Make a closed elliptical orbit with eccentricity 0.3–0.6, without crashing or escaping. |
+
+</details>
+
+<details>
+<summary><b>A black hole</b>: 8 levels, from the photon ring out to the Milky Way and into the Sun</summary>
+
+> *"You are looking at one of the most extreme objects in the universe… Not even light can escape once it crosses the
+> event horizon. Yet black holes are not completely dark from the outside."*
+
+```
+A Spiral Galaxy                          ← "bigger picture" from the start level
+├── A Black Hole                         ← start
+│   ├── Black Hole Sizes                    (Gaia BH1, Cygnus X-1, Sagittarius A*, M87*, TON 618)
+│   │   └── Logarithmic Solar Mass Scale
+│   └── The Black Hole Shadow               (photon sphere, gravitational lensing, ISCO)
+└── The Orion Arm
+    └── Structure of the Sun
+        └── The Solar Chromosphere
+```
+
+</details>
+
+<details>
+<summary><b>How oil is processed</b>: 6 levels, from a whole refinery down to diesel molecules</summary>
+
+> *"Crude oil looks like thick, dark mud when it comes from the ground. Yet inside it hides a giant mix of different
+> hydrocarbon molecules."*
+
+```
+A Complete Oil Refinery
+├── Crude Oil Refining                   ← start: the fractionating column
+│   ├── Diesel Hydrotreating                (hydrogen, catalytic reactor, separator)
+│   │   └── Diesel Hydrocarbon Chains       (alkanes, cycloalkanes, aromatic rings)
+│   └── How Petrol Is Made                  (naphtha, reforming, cracking, blending)
+└── The Crude Oil Furnace
+```
+
+</details>
+
+<details>
+<summary><b>Who was Napoleon Bonaparte?</b>: 7 levels of history, from the Revolution to the Madrid uprising</summary>
+
+> *"Meet Napoleon Bonaparte, a brilliant French general who crowned himself emperor in 1804."*
+
+```
+The French Revolution
+├── Napoleon Bonaparte                   ← start (bicorne hat, epaulettes, Legion of Honour)
+│   └── Napoleon's European Empire
+│       └── The Peninsular War in Spain
+│           └── The Madrid Uprising of 1808
+└── Execution of Louis XVI
+    └── The Guillotine Mechanism
+```
+
+</details>
+
+<details>
+<summary><b>How to make tiramisu</b>: 7 levels, from an Italian meal down to the crumb of a ladyfinger</summary>
+
+> *"Tiramisu is a famous Italian dessert made without baking a single thing. Its name means 'pick me up' in Italian,
+> thanks to the strong espresso."*
+
+```
+Traditional Italian Meal
+├── Layers of Classic Tiramisu           ← start
+│   ├── Making Mascarpone Cream
+│   │   └── Dusting with Cocoa Powder
+│   └── Coffee-Soaked Ladyfinger Biscuit    (sugar crust, porous crumb, dry core)
+└── The Italian Antipasto Platter
+    └── The Culinary Lemon Wedge
+```
+
+</details>
+
+Any visitor can **fork** a flow and keep exploring from any level. Educators publish their own flows from the top bar
+after verifying with Vonage (see [Example 3](#example-3-a-professor-publishes-a-verified-study-flow-vonage)).
 
 ---
 

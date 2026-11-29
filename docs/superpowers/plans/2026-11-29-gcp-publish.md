@@ -152,7 +152,7 @@ and zoom actions disabled in shared view).
       (Gemini, Espresso, Vonage key/secret/brand) without printing values; Firestore composite indexes.
 - [ ] 2. `gcloud builds submit` → Artifact Registry `europe-west3-docker.pkg.dev/<project>/wonderflow/app`.
 - [ ] 3. `gcloud run deploy wonderflow` (public, 0–3 instances, 1 GiB, timeout 300, env `STORAGE=gcp`,
-      `GCS_BUCKET`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `DEEPZOOM_NO_BROWSER=1`, `DEEPZOOM_VOICE=browser`, secrets).
+      `GCS_BUCKET`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `ALLOWED_HOSTS=<service domain>` (the Host/Origin guard accepts only local names otherwise), `DEEPZOOM_NO_BROWSER=1`, `DEEPZOOM_VOICE=browser`, secrets).
 - [ ] 4. Smoke test on the service URL: `/api/config`, start page, publish a small test flow via API → GET it →
       gallery (unverified: absent) → unpublish; educator start with gmail → 400. Clean up test data.
 - [ ] 5. Commit Dockerfile/script/README.

@@ -11,7 +11,7 @@ export type Msg =
   | {id: number; t: "level"; nodeId: string}
   | {id: number; t: "options"; nodeId: string; items: Direction[]; wider?: boolean}
   | {id: number; t: "experiments"; items: ExperimentOption[]}
-  | {id: number; t: "proposal"; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean};
+  | {id: number; t: "proposal"; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean; superseded?: boolean; want?: string};
 type NewMsg = Msg extends infer M ? (M extends {id: number} ? Omit<M, "id"> : never) : never;
 
 export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; widget?: "slider" | "toggle" | "select" | "stepper"; options?: string[]; }
@@ -25,6 +25,7 @@ export interface LiveUi {
   plots: number;
   tip: string;
   presets: {label: string; set: Record<string, number>}[];
+  particles: {label: string; color: string}[];   // legend: one row per swarm, its live count is written by the engine
 }
 
 /** A published wonderflow opened at /w/<id>: shown exactly like the author's, but read-only until it is forked. */
@@ -56,7 +57,7 @@ export interface AppState {
   verifyOpen: boolean;          // the "Verify as educator" dialog
   journeyOpen: boolean;
   messages: Msg[];
-  status: {text: string; t0: number} | null;
+  status: {text: string; t0: number; owner?: string} | null;   // owner: a level whose background work it describes
   toast: {text: string; n: number} | null;
   hint: string | null;          // hover hint over the picture ("Zoom into …")
   sub: {text: string; n: number} | null;   // current subtitle
@@ -68,6 +69,7 @@ export interface AppState {
   shared: SharedView | null;    // read-only mode: a published wonderflow is on screen
   forkedFrom: ForkRef | null;   // the chat on screen is a fork of this published wonderflow
   publishOpen: boolean;         // the Publish dialog
+  introOpen: boolean;           // the first-visit story window (what, who, how)
 }
 
 let msgSeq = 0;
@@ -79,7 +81,7 @@ export const useStore = create<AppState>(() => ({
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},
-  sessionId: null, sessions: [], historyOpen: false,
+  sessionId: null, sessions: [], historyOpen: false, introOpen: false,
   shared: null, forkedFrom: null, publishOpen: false,
 }));
 
@@ -126,6 +128,12 @@ export function chain(n: LevelNode | null): LevelNode[] {
   return c;
 }
 export function titles(n: LevelNode | null): string[] { return chain(n).map(x => x.title); }
+/** The journey's lens (the field and point of view its first level set): every request carries it, so a label like "String"
+    on a pendulum means the pendulum's string, never a rope, a cable or yarn. */
+export function lensOf(n: LevelNode | null): string | undefined {
+  const root = chain(n)[0]; if (!root) return undefined;
+  return root.lens || [root.subject || root.title, get().topic].filter(Boolean).join(" — ") || undefined;
+}
 export function isAncestor(a: string, b: string | null): boolean {
   const nodes = get().nodes; let n = b ? nodes[b] : null; let guard = 0;
   while (n && guard++ < 200) { if (n.id === a) return true; n = n.parent ? nodes[n.parent] : null; }
@@ -144,5 +152,7 @@ export function blockedReadOnly(): boolean { if (!get().shared) return false; to
 /* ---------- small UI bits ---------- */
 let toastN = 0;
 export function toast(text: string) { set({toast: {text, n: ++toastN}}); }
-export function status(text: string | null) { set({status: text ? {text, t0: Date.now()} : null}); }
+/** The status pill. With `owner`, it is about that level's background work (a picture being redrawn) and shows only while
+    that level is on screen. */
+export function status(text: string | null, owner?: string) { set({status: text ? {text, t0: Date.now(), owner} : null}); }
 export function hint(text: string | null) { if (get().hint !== text) set({hint: text}); }

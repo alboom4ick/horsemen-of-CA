@@ -65,7 +65,7 @@
       "id": "stage",
       "label": "Two stages",
       "unit": "",
-      "expr": "min(floor(t/4), 1)"
+      "expr": "min(floor(t/8), 1)"
     },
     {
       "id": "rt_light_reactions",
@@ -89,12 +89,12 @@
   },
   "events": [
     {
-      "when": "stage >= 0",
+      "when": "stage == 0 && t > 0",
       "set": {},
       "say": "Light splits water. The oxygen you breathe is released right here."
     },
     {
-      "when": "stage >= 1",
+      "when": "stage == 1 && t > 0",
       "set": {},
       "say": "In the stroma, carbon dioxide is built into glucose, using the charged carriers."
     }
@@ -134,28 +134,32 @@
       "count_from": "n_h2o",
       "color": "#D97757",
       "motion": "random_walk",
-      "max": 40
+      "max": 40,
+      "label": "Water"
     },
     {
       "part": null,
       "count_from": "n_co2",
       "color": "#3E7CB1",
       "motion": "random_walk",
-      "max": 30
+      "max": 30,
+      "label": "Carbon dioxide"
     },
     {
       "part": null,
       "count_from": "n_o2",
       "color": "#4F7F45",
       "motion": "drift",
-      "max": 30
+      "max": 30,
+      "label": "Oxygen"
     },
     {
       "part": null,
       "count_from": "n_glucose",
       "color": "#8E5BB5",
       "motion": "still",
-      "max": 30
+      "max": 30,
+      "label": "Glucose"
     }
   ],
   "challenge": {

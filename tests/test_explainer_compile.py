@@ -1,9 +1,10 @@
-import json, os, unittest
+import json, math, os, unittest
 from pathlib import Path
 import deepzoom
 from explainer import compile_to_simspec
 
-EX, FX = Path("docs/explainer-spec/examples"), Path("tests/fixtures")
+ROOT = Path(__file__).resolve().parent.parent   # not the working directory: the suite runs from anywhere
+EX, FX = ROOT / "docs" / "explainer-spec" / "examples", ROOT / "tests" / "fixtures"
 def load(n): return json.loads((EX / f"{n}.json").read_text())
 def golden(name, sim):
     f = FX / f"{name}.simspec.json"
@@ -33,11 +34,12 @@ class CompilePhysics(unittest.TestCase):
         out = deepzoom.validate_spec(sim, ["pivot", "string", "bob"], strict=True)
         self.assertEqual(out["presets"], sim["presets"])
         self.assertTrue(all(p["widget"] == "slider" for p in out["params"]))
-        self.assertEqual(deepzoom.SIM_VERSION, 10)
+        self.assertEqual(deepzoom.SIM_VERSION, 12)
 
     def test_particles(self):
         sim = compile_to_simspec(load("cellular-respiration-basic"))
-        self.assertEqual(sim["particles"], [{"part": None, "count_from": "n_atp", "color": "#D97757", "motion": "random_walk", "max": 30}])
+        self.assertEqual(sim["particles"], [{"part": None, "count_from": "n_atp", "color": "#D97757", "motion": "random_walk", "max": 30,
+                                             "label": "ATP (energy)"}])   # the legend label (C1)
     def test_preset_on_state_rejected(self):
         from explainer import SpecError
         s = load("pendulum"); s["presets"][0]["set"] = {"theta": 1}
@@ -56,7 +58,7 @@ class CompilePhysics(unittest.TestCase):
 from tests.simrun import run, compile_expr   # helper: run(sim, seconds, h=0.01, set_params={}) -> env dict
 
 class SimRunEvaluator(unittest.TestCase):
-    def test_precedence_matches_browser(self):
+    def test_simrun_precedence(self):   # parity with expr.ts itself: tests/test_expr_corpus.py + web/src/live/expr.test.ts
         for src, want in (("1 + 2 * 3", 7), ("-2^2", -4), ("2^3^2", 512), ("(1 < 2) == 1", 1), ("0 || 1 && 0", 0),
                           ("1 ? 2 : 3 ? 4 : 5", 2), ("!0 + 1", 2), ("-7 % 3", -1), ("round(-2.5)", -2),
                           ("clamp(5, 0, 1) + step(0) + min(3, 1, 2)", 2), ("x + pi*0", 0)):
@@ -64,6 +66,11 @@ class SimRunEvaluator(unittest.TestCase):
         with self.assertRaises(ValueError): compile_expr("foo(1)")
         with self.assertRaises(ValueError): compile_expr("1 +")
         with self.assertRaises(ValueError): compile_expr("1 < 2 == 1")   # comparisons do not chain in expr.ts
+    def test_track_min_fails_on_a_runaway_state(self):
+        sim = {"state": [{"id": "x", "init": 5}], "equations": {"x": "t > 1 ? sqrt(-1) : -0.1"}}
+        with self.assertRaisesRegex(AssertionError, r"non-finite state x = nan at t = 1\.0"): run(sim, 3, track_min=True)
+        self.assertAlmostEqual(run(sim, 0.5, track_min=True)["__min__"]["x"], 4.95)   # before the blow-up it still tracks
+        self.assertTrue(math.isnan(run(sim, 3)["x"]))   # without track_min the caller checks the values itself
 
 class CompileBiology(unittest.TestCase):
     def test_respiration_with_oxygen(self):
@@ -80,8 +87,9 @@ class CompileBiology(unittest.TestCase):
         env = run(compile_to_simspec(load("cellular-respiration")), 60, set_params={"stage": 0})
         self.assertAlmostEqual(env["n_co2"], 0, delta=1e-6)
     def test_counts_never_negative(self):
-        env = run(compile_to_simspec(load("photosynthesis")), 300, track_min=True)
+        env = run(compile_to_simspec(load("photosynthesis")), 300, track_min=True)   # raises on a NaN/inf state
         self.assertGreaterEqual(min(env["__min__"].values()), -1e-6)
+        self.assertTrue(all(math.isfinite(env[k]) for k in env["__min__"]))
     def test_photosynthesis_golden_and_valid(self):
         sim = compile_to_simspec(load("photosynthesis"))
         deepzoom.validate_spec(sim, [], strict=True)
@@ -110,11 +118,11 @@ class CompileBiology(unittest.TestCase):
         self.assertEqual(rt["rt_glycolysis"], "((1)*(clamp(n_glucose/1, 0, 1)))*step(stage - 0 + 0.5)")
         self.assertIn("min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1))", rt["rt_krebs"])
         says = {e["when"]: e["say"] for e in sim["events"]}
-        self.assertTrue(says["stage >= 2"].startswith("Finally, oxygen"))
+        self.assertTrue(says["stage == 2 && t > 0"].startswith("Finally, oxygen"))   # rises after load, on its own stage only
         self.assertTrue(says["!oxygen_on"].startswith("Without oxygen"))
     def test_auto_sequence_is_derived_from_time(self):
         sim = compile_to_simspec(load("photosynthesis"))
-        self.assertIn({"id": "stage", "label": "Two stages", "unit": "", "expr": "min(floor(t/4), 1)"}, sim["derived"])
+        self.assertIn({"id": "stage", "label": "Two stages", "unit": "", "expr": "min(floor(t/8), 1)"}, sim["derived"])   # 8 s per stage
         self.assertNotIn("stage", [p["id"] for p in sim["params"]])
         self.assertAlmostEqual(run(sim, 3)["n_glucose"], 0, delta=1e-9)   # the Calvin cycle waits for stage 1
     def test_narration_merges_into_silent_event(self):

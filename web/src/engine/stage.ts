@@ -3,6 +3,7 @@
    the next level is made, then the new layer grows out of that point. Zooming out does the reverse. */
 import type {LevelNode} from "../lib/types";
 import {norm, sameLabel, scopeIds} from "../lib/util";
+import {sanitizeSvg, sanitizeSvgElement} from "../lib/sanitize";
 import {hint} from "../store/store";
 import {clearHighlight, highlightPart, meta, partAtPoint, partIndex} from "./parts";
 import {dom} from "./dom";
@@ -29,9 +30,23 @@ function showPart(svg: SVGSVGElement, t: SVGTextElement, label: string) {
 }
 export function hidePart(svg: SVGSVGElement) { meta(svg).hov = null; hint(HINT_IDLE); clearHighlight(svg); }
 
+/* Which texts are names of things you can zoom into. Library diagrams mark symbols (L, θ), formulas and values with a
+   data-role; illustrations do not, so we also skip numbers, one-letter symbols, equations and "10 cm"-style values. */
+const NOT_NAMES = new Set(["letter", "working", "value", "legend"]);
+const UNIT = "(?:[kMGcmµμn]?(?:m|g|s|N|J|W|V|A|Hz|Pa|L|l|mol|K|Ω|eV|T|C|F)|min|h|hr|atm|bar|rad|rpm|lbs?|ft|in|mph|k?cal|°[CF]?|%|‰)";
+const NUM_UNIT = new RegExp(`^[~≈<>±+\\-−]?\\s*\\d[\\d\\s.,]*(?:\\s*[×x·]\\s*10\\^?[\\-−]?\\d+)?\\s*${UNIT}(?:\\s*[/·]\\s*${UNIT})*(?:[²³]|\\^?[\\-−]?\\d)?$`, "u");
+export function isZoomLabel(label: string, role?: string | null): boolean {
+  if (!label || label.length > 60 || (role && NOT_NAMES.has(role))) return false;
+  if (/^[\d\s.,:%°′″'"+\-−–—/()$€£×x]+$/i.test(label)) return false;   // numbers & axis ticks
+  if (!/\p{L}[^\p{L}]*\p{L}/u.test(label)) return false;                // a symbol: θ, F₁, L
+  return !label.includes("=") && !NUM_UNIT.test(label);                 // an equation or a value
+}
+
 function makeLayer(node: LevelNode): HTMLDivElement {
   const L = document.createElement("div"); L.className = "layer";
-  L.innerHTML = scopeIds(node.svg ?? "", "z" + node.id + "_");
+  // the picture is third-party markup: clean it, and insert the parsed tree instead of re-parsing a string
+  const markup = scopeIds(node.svg ?? "", "z" + node.id + "_"), clean = sanitizeSvgElement(markup);
+  if (clean) L.appendChild(document.importNode(clean, true)); else L.innerHTML = sanitizeSvg(markup);
   const svg = L.querySelector("svg");
   if (svg) {
     if (!svg.getAttribute("viewBox")) {
@@ -42,7 +57,7 @@ function makeLayer(node: LevelNode): HTMLDivElement {
     const M = meta(svg);
     svg.querySelectorAll("text").forEach(t => {
       const label = (t.textContent || "").replace(/\s+/g, " ").trim();
-      if (!label || label.length > 60 || /^[\d\s.,:%°′″'"+\-−–—/()$€£×x]+$/i.test(label)) return;  // skip numbers & axis ticks
+      if (!isZoomLabel(label, t.closest("[data-role]")?.getAttribute("data-role"))) return;
       t.classList.add("zt"); M.labels.push({t, label});
       t.addEventListener("click", e => { e.stopPropagation(); clearHighlight(svg); stageHooks.clickPart(label, t.getBoundingClientRect()); });
       t.addEventListener("mouseenter", () => { M.labelHover = true; if (!stageHooks.isLive()) showPart(svg, t, label); });
@@ -73,9 +88,17 @@ function makeLayer(node: LevelNode): HTMLDivElement {
 
 function vpRect(): DOMRect { return dom.vp!.getBoundingClientRect(); }
 
+/** The held picture is on its way out: it takes no hovers or clicks until the next level replaces it (or we release it). */
+function holdLayer(L: HTMLDivElement) {
+  L.style.pointerEvents = "none";
+  const svg = L.querySelector("svg"); if (svg) { const M = meta(svg); M.labelHover = false; M.hov = null; clearHighlight(svg); }
+  hint(null);
+}
+
 /** Push the current picture toward the clicked point while the next level is being made: feels like flying in. */
 export function holdZoom(rect?: DOMRect | null) {
   const L = currentLayer(); if (!L) return;
+  holdLayer(L);
   const vr = vpRect();
   const cx = rect ? rect.left + rect.width / 2 - vr.left : vr.width / 2;
   const cy = rect ? rect.top + rect.height / 2 - vr.top : vr.height / 2;
@@ -91,6 +114,7 @@ export function holdZoom(rect?: DOMRect | null) {
 }
 export function holdZoomOut() {
   const L = currentLayer(); if (!L) return;
+  holdLayer(L);
   L.style.transformOrigin = "50% 50%";
   L.style.transition = "transform 1.4s cubic-bezier(.6,0,.25,1), filter 1.4s, opacity 1.4s";
   L.style.transform = "scale(.72)"; L.style.opacity = ".6"; L.style.filter = "blur(1px)";
@@ -102,6 +126,7 @@ export function holdZoomOut() {
 export function releaseZoom() {
   const L = currentLayer(); if (!L) return; clearTimeout(drift.get(L));
   L.style.transition = "transform .8s ease, filter .8s, opacity .8s"; L.style.transform = "none"; L.style.filter = "none"; L.style.opacity = "1";
+  L.style.pointerEvents = ""; idleHint(true);
 }
 
 function finishReveal(node: LevelNode, L: HTMLDivElement) {
@@ -159,10 +184,11 @@ export function revealOut(node: LevelNode, childLabel?: string) {
     setTimeout(() => old.remove(), 1300);
   }
   finishReveal(node, L);
+  const shown = () => L.isConnected && L.classList.contains("current");   // the learner may have moved on meanwhile
   if (t) setTimeout(() => {  // show where we came from
-    const svg = L.querySelector("svg"); if (!svg || meta(svg).hov) return;
+    const svg = L.querySelector("svg"); if (!svg || !shown() || meta(svg).hov) return;
     highlightPart(svg, t, (t.textContent || "").trim());
-    setTimeout(() => { if (!meta(svg).hov) clearHighlight(svg); }, 2600);
+    setTimeout(() => { if (shown() && !meta(svg).hov) clearHighlight(svg); }, 2600);
   }, 1700);
 }
 

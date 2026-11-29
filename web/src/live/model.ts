@@ -10,7 +10,8 @@ const TF = ["translateX", "translateY", "rotate", "scale", "scaleX", "scaleY"];
 export interface Plot { title: string; xy?: [string, string]; series: string[]; data: number[][]; lo?: number; hi?: number; cv?: HTMLCanvasElement | null; }
 export interface Vector { label: string; at: P2 | Part; dx: Fn; dy: Fn; color: string; g?: SVGGElement; line?: SVGLineElement; head?: SVGPolygonElement; text?: SVGTextElement; }
 export interface Trail { P: Part; color: string; pts: P2[]; el?: SVGPolylineElement; }
-export interface Flow { P: Part; g: SVGGeometryElement; len: number; speed: Fn; count: number; color: string; phase: number; dots?: SVGCircleElement[]; }
+// len and phase are along the shape's own path; m maps that path to root space and k = root units per path unit
+export interface Flow { P: Part; g: SVGGeometryElement; m: Mat | null; k: number; len: number; speed: Fn; count: number; color: string; phase: number; dots?: SVGCircleElement[]; }
 export interface Event { when: Fn; say: string; was: boolean; set: [string, Fn][]; }
 export interface Guard { P: Part; id: string; ok: boolean; }
 export interface Compiled {
@@ -90,7 +91,9 @@ export function compileSpec(spec: SimSpec, idx: PartIndex): Compiled {
   C.trails = (spec.trails || []).map(t => ({P: use(t.part)!, color: t.color, pts: [] as P2[]})).filter(t => t.P);
   C.flows = (spec.flows || []).map(fl => {
     const P = use(fl.along), g = P && (P.shapes.find(s => (s as SVGGeometryElement).getTotalLength && (s as SVGGeometryElement).getTotalLength() > 20) as SVGGeometryElement | undefined);
-    return g && P ? {P, g, len: g.getTotalLength(), speed: compileExpr(fl.speed), count: fl.count, color: fl.color, phase: 0} : null;
+    if (!g || !P) return null;
+    const m = P.shapeM?.get(g) ?? null, k = m ? Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) : 1;
+    return {P, g, m, k: k > 1e-9 ? k : 1, len: g.getTotalLength(), speed: compileExpr(fl.speed), count: fl.count, color: fl.color, phase: 0};
   }).filter((x): x is Flow => !!x);
   const meta: Compiled["meta"] = {}; [...spec.state, ...(spec.derived || []), ...spec.params].forEach(x => (meta[x.id] = x));
   C.meta = meta;
@@ -107,6 +110,14 @@ export function compileSpec(spec: SimSpec, idx: PartIndex): Compiled {
     b.sign = signFor(b, P, base, C);
   }));
   return C;
+}
+
+/** Flow speed is in root units/s (Gemini sees root-space boxes); the dots walk the shape's own path. */
+export function advanceFlow(fl: Flow, speed: number, dt: number) { if (Number.isFinite(speed)) fl.phase += speed * dt / fl.k; }
+/** Where dot i of a flow is, in root space: along the shape's path, up to root space, then moved with its part. */
+export function flowDot(fl: Flow, i: number): P2 {
+  const s = (((fl.phase + i * fl.len / fl.count) % fl.len) + fl.len) % fl.len, q0 = fl.g.getPointAtLength(s);
+  return mapPt(fl.P.M, mapPt(fl.m, [q0.x, q0.y]));
 }
 
 export function ownMatrix(P: Part, env: Env): Mat {

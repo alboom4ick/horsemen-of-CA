@@ -1,4 +1,4 @@
-import {msgUser, useStore} from "../store/store";
+import {msgUser, useStore, toast} from "../store/store";
 import {bringToLife, whatIf} from "../live/liveController";
 import {applyPreset, LIVE, liveDom, registerPlot, resetAll, restartRun, setParam, setPlaying, setSpeed, stepOnce} from "../live/engine";
 import {fmt} from "../lib/util";
@@ -94,6 +94,13 @@ export function LivePanel() {
             <div key={r.id}><small>{r.label}</small><b ref={b => { liveDom.readouts[i] = b; }} /></div>
           ))}
         </div>
+        {ui.particles?.length > 0 && (
+          <div className="lv-legend">
+            {ui.particles.map((p, i) => (
+              <span key={i}><i style={{background: p.color}} />{p.label}<b ref={b => { liveDom.particles[i] = b; }} /></span>
+            ))}
+          </div>
+        )}
         {ui.challenge && (
           <div className={"lv-chal" + (ui.challenge.solved ? " done" : "")}>
             <small>{ui.challenge.solved ? "✓ Challenge solved in " + ui.challenge.solvedIn.toFixed(1) + " s" : "Challenge"}</small>
@@ -102,7 +109,7 @@ export function LivePanel() {
         )}
         {!shared && ui.whatIf.length > 0 && <div className="lv-cap">Ask what if…</div>}
         {!shared && <div className="targets">
-          {ui.whatIf.map(w => <button key={w} onClick={() => { msgUser(w); whatIf(w); }}>{w}</button>)}
+          {ui.whatIf.map(w => <button key={w} onClick={() => { if (useStore.getState().live.loading) return toast("Still working…"); msgUser(w); whatIf(w); }}>{w}</button>)}
         </div>}
         <div className="lv-foot">
           {!shared && <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ {REBUILD_LABEL}</button>}

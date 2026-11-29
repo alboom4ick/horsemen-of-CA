@@ -11,14 +11,14 @@ import type {Env} from "./expr";
 import {mapPt, mixColors, svgEl, unmapPt, type P2} from "./geom";
 import {drawnCount, layoutParticles, moveParticles, mulberry32, type Box} from "./particles";
 import type {Part, PartIndex} from "./indexParts";
-import {compileSpec, derive, onCarrier, paramLimits, partMatrix, riderPos, stepSim, type Compiled, type Plot} from "./model";
+import {advanceFlow, compileSpec, derive, flowDot, onCarrier, paramLimits, partMatrix, riderPos, stepSim, type Compiled, type Plot} from "./model";
 
 const PALETTE = ["#0047FF", "#FF7A45", "#12A37A", "#8E5BB5"];
 
-interface Drag { P: Part; grab: P2; id: string; eps: number; s: number; param?: SimSpec["params"][number]; last: number; }
+interface Drag { P: Part; grab: P2; id: string; eps: number; s: number; param?: SimSpec["params"][number]; last: number; pointerId: number; }
 export const LIVE = {
   on: false, svg: null as SVGSVGElement | null, idx: null as PartIndex | null, c: null as Compiled | null, env: null as Env | null,
-  playing: true, speed: 1, drag: null as Drag | null, raf: 0, last: 0, tick: 0, lastSay: 0,
+  playing: true, speed: 1, drag: null as Drag | null, raf: 0, last: 0, tick: 0,
   solved: false, solvedIn: 0, armed: false, t0: 0, vb0: [0, 0, 640, 480], vb: [0, 0, 640, 480],
   ov: null as SVGGElement | null, u: 1, say: (_t: string) => {},
 };
@@ -27,8 +27,27 @@ export const LIVE = {
 export const liveDom = {
   params: new Map<string, {input: HTMLInputElement; output: HTMLOutputElement; show?: (v: number, text: string) => void}>(),
   readouts: [] as (HTMLElement | null)[],
+  particles: [] as (HTMLElement | null)[],
   time: null as HTMLElement | null,
 };
+
+/** Spoken event lines. The same line (a ball that keeps bouncing) speaks at most once per `repeat` ms; different lines
+    (stage 1, stage 2…) are all said, one after another, because narrate() cuts off whatever is still playing. */
+export function makeSayer(speak: (text: string) => void, repeat = 6000) {
+  const saidAt = new Map<string, number>(), queue: string[] = []; let until = 0;
+  const flush = (now: number) => {
+    if (!queue.length || now < until) return;
+    const text = queue.shift()!; until = now + Math.min(6000, 1200 + 60 * text.length);   // roughly how long it takes to say
+    speak(text);
+  };
+  const say = (text: string, now: number) => {
+    if (!text || queue.includes(text) || now - (saidAt.get(text) ?? -Infinity) < repeat) return;
+    saidAt.set(text, now); queue.push(text); if (queue.length > 3) queue.shift();   // never fall far behind the run
+    flush(now);
+  };
+  return {say, flush, clear: () => { saidAt.clear(); queue.length = 0; until = 0; }};
+}
+const sayer = makeSayer(text => LIVE.say(text));
 
 /** One group of particles: dots in the overlay, laid out once for `max` and shown up to the current count. */
 interface Swarm { spec: NonNullable<SimSpec["particles"]>[number]; box: Box; pts: P2[]; els: SVGCircleElement[]; rnd: () => number; r: number; }
@@ -67,8 +86,14 @@ export function loadSpec(spec: SimSpec, opts: {keep?: boolean; state?: Env | nul
     if (Math.abs(b - a) > 1e-9) C.guards.push({P, id, ok: onCarrier(P, env)});
   }));
   if (opts.keep && old) env.t = old.t;
+  if ("keep" in opts) {   // a what-if reload: the stage on screen is not news, so its line must not cut off the reply being spoken
+    derive(C, env); const probe: Env = Object.assign(Object.create(null), env, {t: Math.max(env.t, 1e-9)});
+    C.events.forEach(ev => (ev.was = !!ev.when(probe)));
+  }
   buildUi(C, spec);   // again, now with the narrowed slider ranges
   spec.params.forEach(p => (C.sync[p.id] = () => syncParam(p.id)));
+  // a reused slider only gets a new defaultValue from React, which does not move a thumb that was dragged: write the value
+  spec.params.forEach(p => syncParam(p.id));
   LIVE.ov = svgEl("g", {class: "lv-ov"}, LIVE.svg!);
   LIVE.u = Math.max(LIVE.vb0[2], LIVE.vb0[3]) / 640;
   const u = LIVE.u;
@@ -100,6 +125,7 @@ function buildUi(C: Compiled, spec: SimSpec) {
     whatIf: spec.what_if || [], plots: C.plots.length,
     tip: grab.length ? "Grab and drag: " + grab.join(", ") : "",
     presets: spec.presets || [],
+    particles: (spec.particles || []).map(sp => ({label: sp.label || C.meta[sp.count_from]?.label || sp.count_from, color: sp.color})),
   }});
 }
 
@@ -122,6 +148,7 @@ export function syncParam(id: string, outputOnly = false) {
 export function registerPlot(i: number, cv: HTMLCanvasElement | null) { const pl = LIVE.c?.plots[i]; if (pl) pl.cv = cv; }
 
 export function clearVisuals() {
+  sayer.clear();   // nothing queued outlives the model it belongs to
   if (!LIVE.idx) return;
   LIVE.ov?.remove(); LIVE.ov = null; swarms.forEach(s => s.els.forEach(c => c.remove())); swarms = [];
   LIVE.idx.list.forEach(P => {
@@ -138,6 +165,7 @@ export function frame(now: number) {
   const C = LIVE.c!, run = LIVE.playing && !LIVE.drag;
   if (run) advance(real * LIVE.speed * C.ts);
   render(run ? real * LIVE.speed : 0);
+  sayer.flush(now);
   LIVE.raf = requestAnimationFrame(frame);
 }
 export function advance(simDt: number) {
@@ -161,7 +189,7 @@ export function advance(simDt: number) {
     toast("Challenge solved!"); liveSay("Challenge solved. Nicely done.");
   }
 }
-function liveSay(text: string) { const now = performance.now(); if (now - LIVE.lastSay < 6000) return; LIVE.lastSay = now; LIVE.say(text); }
+function liveSay(text: string) { sayer.say(text, performance.now()); }
 
 export function render(dt: number) {
   const C = LIVE.c!, env = LIVE.env!, u = LIVE.u;
@@ -192,11 +220,8 @@ export function render(dt: number) {
     t.el?.setAttribute("points", t.pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "));
   }
   for (const fl of C.flows) {
-    const sp = fl.speed(env); if (Number.isFinite(sp)) fl.phase += sp * dt;
-    fl.dots?.forEach((d, i) => {
-      const s = (((fl.phase + i * fl.len / fl.count) % fl.len) + fl.len) % fl.len, q0 = fl.g.getPointAtLength(s), q = mapPt(fl.P.M, [q0.x, q0.y]);
-      d.setAttribute("cx", q[0].toFixed(1)); d.setAttribute("cy", q[1].toFixed(1));
-    });
+    advanceFlow(fl, fl.speed(env), dt);
+    fl.dots?.forEach((d, i) => { const q = flowDot(fl, i); d.setAttribute("cx", q[0].toFixed(1)); d.setAttribute("cy", q[1].toFixed(1)); });
   }
   for (const v of C.vectors) {
     const a: P2 = Array.isArray(v.at) ? v.at : mapPt((v.at as Part).M, (v.at as Part).center), dx = v.dx(env), dy = v.dy(env), len = Math.hypot(dx, dy);
@@ -210,6 +235,7 @@ export function render(dt: number) {
   if (LIVE.tick++ % 5 === 0) {
     C.readouts.forEach((id, i) => { const cell = liveDom.readouts[i]; if (cell) cell.textContent = fmt(env[id]) + (C.meta[id]?.unit ? " " + C.meta[id].unit : ""); });
     if (liveDom.time) liveDom.time.textContent = "t = " + fmt(Math.round(env.t * 100) / 100) + " s";
+    swarms.forEach((s, i) => { const cell = liveDom.particles[i], v = env[s.spec.count_from]; if (cell) cell.textContent = Number.isFinite(v) ? fmt(Math.round(v)) : "–"; });
   }
   drawParticles(dt);
   C.plots.forEach(drawPlot);
@@ -294,10 +320,10 @@ function sensitivity(P: Part, grab: P2, id: string, eps: number): P2 {
   return [(b[0] - a[0]) / eps, (b[1] - a[1]) / eps];
 }
 export function dragStart(e: PointerEvent) {
-  if (e.button || (e.target as Element).closest("text.zt")) return;
+  if (LIVE.drag || e.button || (e.target as Element).closest("text.zt")) return;   // one finger holds a part; a second one does not take it over
   const P = partOf(e.target), q = P && svgPoint(e); if (!P || !q) return;
   const C = LIVE.c!, env = LIVE.env!, grab = unmapPt(partMatrix(P, env), q);
-  let best: Omit<Drag, "P" | "grab" | "last"> | null = null;   // prefer a state variable; fall back to a parameter (e.g. dragging a ramp changes its angle)
+  let best: Omit<Drag, "P" | "grab" | "last" | "pointerId"> | null = null;   // prefer a state variable; fall back to a parameter (e.g. dragging a ramp changes its angle)
   for (const id of C.ids) {
     const eps = 1e-4 * Math.max(1, Math.abs(env[id])), J = sensitivity(P, grab, id, eps), s = Math.hypot(J[0], J[1]);
     if (Number.isFinite(s) && s > 1e-6 && (!best || s > best.s)) best = {id, eps, s};
@@ -308,10 +334,10 @@ export function dragStart(e: PointerEvent) {
   }
   if (!best) return;
   e.preventDefault(); LIVE.svg!.setPointerCapture(e.pointerId); LIVE.svg!.classList.add("lv-dragging");
-  LIVE.drag = {P, grab, ...best, last: env[best.id]};
+  LIVE.drag = {P, grab, ...best, last: env[best.id], pointerId: e.pointerId};
 }
 export function dragMove(e: PointerEvent) {
-  const D = LIVE.drag; if (!D) return; const q = svgPoint(e); if (!q) return;
+  const D = LIVE.drag; if (!D || e.pointerId !== D.pointerId) return; const q = svgPoint(e); if (!q) return;
   const C = LIVE.c!, env = LIVE.env!;
   for (let k = 0; k < 4; k++) {   // a few Newton steps along the variable that moves this part
     const cur = mapPt(partMatrix(D.P, env), D.grab), J = sensitivity(D.P, D.grab, D.id, D.eps), jj = J[0] * J[0] + J[1] * J[1];
@@ -326,8 +352,8 @@ export function dragMove(e: PointerEvent) {
   if (!D.param) for (const g of C.guards) if (g.id === D.id && g.ok && !onCarrier(g.P, env)) { env[D.id] = D.last ?? env[D.id]; derive(C, env); return; }
   D.last = env[D.id];
 }
-export function dragEnd() {
-  if (!LIVE.drag) return;
+export function dragEnd(e?: PointerEvent) {
+  if (!LIVE.drag || (e && e.pointerId !== LIVE.drag.pointerId)) return;
   LIVE.drag = null; LIVE.svg?.classList.remove("lv-dragging");
   LIVE.c?.events.forEach(ev => (ev.was = !!ev.when(LIVE.env!)));
 }
@@ -339,6 +365,9 @@ export function stepOnce() { if (!LIVE.on || !LIVE.c) return; setPlaying(false);
 export function restartRun() { if (!LIVE.on || !LIVE.c || !LIVE.env) return; resetState(LIVE.c, LIVE.env); setPlaying(true); }
 export function resetAll() {
   if (!LIVE.on || !LIVE.c || !LIVE.env) return;
-  LIVE.c.spec.params.forEach(p => { LIVE.env![p.id] = p.value; LIVE.c!.sync[p.id]?.(); });
-  resetState(LIVE.c, LIVE.env); setPlaying(true);
+  const C = LIVE.c, env = LIVE.env;
+  C.spec.params.forEach(p => {   // clamped like every other way of setting a parameter: a rider must not leave its carrier
+    const [lo, hi] = C.lim[p.id] ?? [p.min, p.max]; env[p.id] = Math.min(Math.max(p.value, lo), hi); C.sync[p.id]?.();
+  });
+  resetState(C, env); setPlaying(true);
 }

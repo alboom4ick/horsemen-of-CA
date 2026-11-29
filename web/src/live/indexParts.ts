@@ -3,7 +3,7 @@
 import {distToBox, endpoints, mapLabel, meta, rootBox} from "../engine/parts";
 import {sameLabel} from "../lib/util";
 import type {Fn} from "./expr";
-import type {Mat, P2} from "./geom";
+import {mapPt, type Mat, type P2} from "./geom";
 
 const LSHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
 
@@ -14,6 +14,7 @@ export interface Part {
   key: string; name: string; label: string; note?: string;
   els: Element[]; shapes: SVGGraphicsElement[]; followers: Follower[];
   geo: Record<string, unknown>[]; pts: P2[]; bbox: [number, number, number, number]; center: P2;
+  shapeM?: Map<Element, Mat>;   // a shape's own coordinates → root user space at the drawn pose (absent: identity)
   // filled in by compileSpec
   tf: Transform[]; styles: StyleBinding[]; M: Mat | null; dash: number; moves: boolean;
   parent: Part | null; pin: boolean; pinAt?: P2; span?: {axis: 0 | 1; lo: number; hi: number};
@@ -55,30 +56,40 @@ export function indexParts(svg: SVGSVGElement): PartIndex {
     if (!found) [...svg.querySelectorAll<SVGGraphicsElement>(LSHAPES)].filter(s => !isBg(s)).slice(0, 60).forEach((s, i) => { const P = get("e" + (i + 1)); P.els.push(s); P.shapes.push(s); });
     else splitObjects(parts, svg);
   }
-  const r1 = (v: number) => Math.round(v * 10) / 10, at = (s: Element, k: string) => r1(parseFloat(s.getAttribute(k) || "") || 0);
+  const r1 = (v: number) => Math.round(v * 10) / 10, num = (s: Element, k: string) => parseFloat(s.getAttribute(k) || "") || 0;
+  // getBBox() and the geometry attributes are in each shape's own coordinates; the engine works in the root's user space
+  // (pointer, particles, rotation origins), so a part drawn inside a scaled <g transform> is mapped up first
+  const rootInv = (() => { try { return svg.getScreenCTM()?.inverse() ?? null; } catch { return null; } })();
   const list: Part[] = [];
   for (const R of parts.values()) {
     if (!R.els.length) continue;
     const P = R as Part;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; P.geo = []; P.pts = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; P.geo = []; P.pts = []; P.shapeM = new Map();
     for (const s of P.shapes) {
-      let b: DOMRect; try { b = s.getBBox(); } catch { continue; }
+      let b0: DOMRect; try { b0 = s.getBBox(); } catch { continue; }
+      const M = toRoot(rootInv, s), b = boxIn(M, b0), pt = (x: number, y: number) => mapPt(M, [x, y]).map(r1);
+      if (M) P.shapeM.set(s, M);   // flow dots walk the shape's own path (getPointAtLength) and need this to land in root space
+      const k = M ? Math.sqrt(Math.abs(M[0] * M[3] - M[1] * M[2])) : 1;
       x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
       P.pts.push([b.x + b.width / 2, b.y + b.height / 2]);
       if (P.geo.length >= 6) continue;
       const tag = s.tagName.toLowerCase();
-      if (tag === "line") P.geo.push({t: "line", from: [at(s, "x1"), at(s, "y1")], to: [at(s, "x2"), at(s, "y2")]});
-      else if (tag === "circle") P.geo.push({t: "circle", c: [at(s, "cx"), at(s, "cy")], r: at(s, "r")});
-      else if (tag === "ellipse") P.geo.push({t: "ellipse", c: [at(s, "cx"), at(s, "cy")], rx: at(s, "rx"), ry: at(s, "ry")});
-      else if (tag === "polygon" || tag === "polyline") P.geo.push({t: tag, pts: (s.getAttribute("points") || "").trim().split(/[\s,]+/).slice(0, 16).map(v => r1(parseFloat(v)))});
+      if (tag === "line") P.geo.push({t: "line", from: pt(num(s, "x1"), num(s, "y1")), to: pt(num(s, "x2"), num(s, "y2"))});
+      else if (tag === "circle") P.geo.push({t: "circle", c: pt(num(s, "cx"), num(s, "cy")), r: r1(num(s, "r") * k)});
+      else if (tag === "ellipse") P.geo.push({t: "ellipse", c: pt(num(s, "cx"), num(s, "cy")), rx: r1(num(s, "rx") * k), ry: r1(num(s, "ry") * k)});
+      else if (tag === "polygon" || tag === "polyline") {
+        const v = (s.getAttribute("points") || "").trim().split(/[\s,]+/).slice(0, 16).map(parseFloat), pts: number[] = [];
+        for (let i = 0; i + 1 < v.length; i += 2) pts.push(...pt(v[i], v[i + 1]));
+        P.geo.push({t: tag, pts});
+      }
       else P.geo.push({t: tag, box: [r1(b.x), r1(b.y), r1(b.width), r1(b.height)]});
     }
     if (!Number.isFinite(x0)) continue;
     P.bbox = [x0, y0, x1 - x0, y1 - y0]; P.center = [(x0 + x1) / 2, (y0 + y1) / 2];
     for (const f of P.followers) {   // a label follows the point of its part it is attached to
       const dot = f.el.querySelector('circle[data-role="leader"]'); let c: P2;
-      if (dot) c = [parseFloat(dot.getAttribute("cx") || "") || 0, parseFloat(dot.getAttribute("cy") || "") || 0];
-      else { let b: DOMRect | null; try { b = (f.el as SVGGraphicsElement).getBBox(); } catch { b = null; } c = b ? [b.x + b.width / 2, b.y + b.height / 2] : P.center; }
+      if (dot) c = mapPt(toRoot(rootInv, dot), [num(dot, "cx"), num(dot, "cy")]);
+      else { let b: Rect | null; try { b = (f.el as SVGGraphicsElement).getBBox(); } catch { b = null; } if (b) b = boxIn(toRoot(rootInv, f.el), b); c = b ? [b.x + b.width / 2, b.y + b.height / 2] : P.center; }
       f.anchor = dot ? c : P.pts.reduce((best, q) => (Math.hypot(q[0] - c[0], q[1] - c[1]) < Math.hypot(best[0] - c[0], best[1] - c[1]) ? q : best), P.center);
       const tx = f.el.querySelector("text"); if (tx && !P.label) P.label = (tx.textContent || "").trim();
     }
@@ -90,6 +101,23 @@ export function indexParts(svg: SVGSVGElement): PartIndex {
     list, byKey: new Map(list.map(P => [P.key, P])),
     summary: list.slice(0, 48).map(P => ({key: P.key, name: P.name, label: P.label, note: P.note || "", bbox: P.bbox.map(r1), shapes: P.geo})),
   };
+}
+
+type Rect = {x: number; y: number; width: number; height: number};
+/** The element's coordinates → the root svg's user space (null when that is the identity, or the svg is not laid out). */
+function toRoot(rootInv: DOMMatrix | null, el: Element): Mat | null {
+  let m: DOMMatrix | null = null;
+  try { m = rootInv && (el as SVGGraphicsElement).getScreenCTM ? (el as SVGGraphicsElement).getScreenCTM() : null; } catch { m = null; }
+  if (!rootInv || !m) return null;
+  const r = rootInv.multiply(m), M = [r.a, r.b, r.c, r.d, r.e, r.f];
+  if (!M.every(Number.isFinite)) return null;
+  return Math.abs(M[0] - 1) + Math.abs(M[1]) + Math.abs(M[2]) + Math.abs(M[3] - 1) < 1e-6 && Math.abs(M[4]) + Math.abs(M[5]) < 1e-3 ? null : M;
+}
+function boxIn(M: Mat | null, b: Rect): Rect {
+  if (!M) return b;
+  const q = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(p => mapPt(M, p as P2));
+  const xs = q.map(p => p[0]), ys = q.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+  return {x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y};
 }
 
 /** Two crates in one picture are both named "box frame". Shapes of one name that sit far apart are separate objects:

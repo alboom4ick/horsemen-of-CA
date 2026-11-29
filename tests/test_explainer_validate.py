@@ -2,7 +2,8 @@ import copy, json, unittest
 from pathlib import Path
 from explainer import SpecError, atom_counts, validate_explainer
 
-EX = Path("docs/explainer-spec/examples")
+ROOT = Path(__file__).resolve().parent.parent   # not the working directory: the suite runs from anywhere
+EX = ROOT / "docs" / "explainer-spec" / "examples"
 def load(name): return json.loads((EX / f"{name}.json").read_text())
 
 class Validate(unittest.TestCase):
@@ -59,7 +60,7 @@ class Validate(unittest.TestCase):
     def test_matches_json_schema_when_available(self):
         try: from jsonschema import Draft202012Validator
         except ImportError: self.skipTest("jsonschema not installed")
-        V = Draft202012Validator(json.loads(Path("docs/explainer-spec/explainer-spec.schema.json").read_text()))
+        V = Draft202012Validator(json.loads((ROOT / "docs" / "explainer-spec" / "explainer-spec.schema.json").read_text()))
         for n in ("pendulum", "cellular-respiration", "cellular-respiration-basic", "photosynthesis"):
             self.assertEqual(list(V.iter_errors(load(n))), [])
 

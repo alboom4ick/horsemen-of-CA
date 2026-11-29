@@ -1,18 +1,21 @@
 import {useEffect, useMemo, useState} from "react";
-import {approveProposal, proposeExplainer} from "../live/liveController";
+import {approveProposal, planDrafts, proposeExplainer} from "../live/liveController";
 import {canBuild, leaveOut, normalizeSkeleton, removeItem, type SkeletonList} from "../live/proposal";
 import type {ExplainerSkeleton, SkeletonItem} from "../lib/types";
 import {setDepth, toast, useStore} from "../store/store";
 import {DEPTHS, depthLabel} from "./DepthSwitch";
 
 /** Gemini's plan for the explainer: the learner trims it, then builds it. */
-export function ProposalCard({nodeId, skeleton: raw, built}: {nodeId: string; skeleton: ExplainerSkeleton; built?: boolean}) {
+export function ProposalCard({msgId, nodeId, skeleton: raw, built}: {msgId?: number; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean}) {
   const skeleton = useMemo(() => normalizeSkeleton(raw), [raw]);   // a malformed (or old autosaved) skeleton must not crash
   const [sk, setSk] = useState(skeleton);
   const [menu, setMenu] = useState(false);
   useEffect(() => setSk(skeleton), [skeleton]);
+  useEffect(() => { if (msgId !== undefined) planDrafts.set(msgId, {of: raw, sk}); }, [msgId, raw, sk]);   // "build it" typed in the chat builds this
+  const msg = useStore(s => (msgId === undefined ? undefined : s.messages.find(m => m.id === msgId)));
+  const extra = msg && msg.t === "proposal" ? msg : undefined, superseded = !built && !!extra?.superseded, want = extra?.want;
   const loading = useStore(s => s.live.loading), cur = useStore(s => s.cur);
-  const edit = !built;
+  const edit = !built && !superseded;
   const depth = skeleton.meta.depth || "moderate";
   const redo = (d: typeof depth) => {
     setMenu(false);
@@ -34,9 +37,9 @@ export function ProposalCard({nodeId, skeleton: raw, built}: {nodeId: string; sk
     </div>
   );
   return (
-    <div className="card proposal">
+    <div className={"card proposal" + (superseded ? " old" : "")}>
       <div className="h">
-        <span className="k">⚡</span>{built ? "Explainer built" : "Explainer plan"}
+        <span className="k">⚡</span>{built ? "Explainer built" : superseded ? "Earlier plan" : "Explainer plan"}
         <span className="sp" />
         <span className="pc-depth">
           <span className="chip-s">{depthLabel(depth)}</span>
@@ -49,6 +52,9 @@ export function ProposalCard({nodeId, skeleton: raw, built}: {nodeId: string; sk
         </span>
       </div>
       <h3>{sk.meta.title}</h3>
+      {want && <div className="pc-want"><b>You asked for:</b> {want}</div>}
+      {edit && <div className="pc-help">Remove anything you don’t want, then press <b>Build it</b>.</div>}
+      {superseded && <div className="pc-help">A newer plan below replaced this one.</div>}
       {sk.learning_goals.length > 0 && <ul className="pc-goals">{sk.learning_goals.map((g, i) => <li key={i}>{g}</li>)}</ul>}
       {list("objects", "Objects", sk.objects)}
       {list("processes", "Processes", sk.processes)}
@@ -58,7 +64,7 @@ export function ProposalCard({nodeId, skeleton: raw, built}: {nodeId: string; sk
       {edit && (
         <div className="f">
           <button className="tbtn life" disabled={!canBuild(sk) || loading} title={canBuild(sk) ? "" : "Keep at least one object and one process"}
-                  onClick={() => approveProposal(nodeId, sk)}>Build it</button>
+                  onClick={() => approveProposal(nodeId, sk, msgId)}>Build it</button>
           {sk !== skeleton && <button className="tbtn" disabled={loading} onClick={() => setSk(skeleton)}>Undo changes</button>}
           {!canBuild(sk) && <span className="badge">Keep at least one object and one process.</span>}
         </div>

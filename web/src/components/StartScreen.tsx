@@ -7,6 +7,7 @@ import {ago} from "./History";
 import {Glass, Wordmark} from "./Brand";
 import {DepthSwitch} from "./DepthSwitch";
 import {Icon} from "./Icon";
+import {openIntro} from "./Intro";
 
 const EXAMPLES = ["a volcano", "the human eye", "a smartphone", "a honeybee", "the Roman Colosseum", "a black hole", "a tree", "the Moon"];
 
@@ -17,8 +18,9 @@ export function StartScreen() {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!started) { setTopic(""); input.current?.focus(); } }, [started]);
   return (
-    <div id="start" className={started ? "gone" : ""}>
+    <div id="start" className={started ? "gone" : ""} inert={started}>
       <Glass />
+      <button type="button" className="intro-open" onClick={openIntro}>▶ What is wonderflow?</button>
       <div className="wordmark"><Wordmark /></div>
       <h1>What do you want to explore?</h1>
       <p>Pick any topic. Click a label to zoom deeper, type “zoom in” for new directions, or ask anything — every answer becomes a new picture.</p>

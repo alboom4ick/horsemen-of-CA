@@ -109,17 +109,17 @@
       "say": "Without oxygen the Krebs cycle and the electron transport chain stop. Only the 2 ATP from glycolysis remain."
     },
     {
-      "when": "stage >= 0",
+      "when": "stage == 0 && t > 0",
       "set": {},
       "say": "In the cytoplasm, glucose splits into two pyruvate. That already pays two ATP."
     },
     {
-      "when": "stage >= 1",
+      "when": "stage == 1 && t > 0",
       "set": {},
       "say": "Inside the mitochondrion, the carbon leaves as carbon dioxide, the gas you breathe out."
     },
     {
-      "when": "stage >= 2",
+      "when": "stage == 2 && t > 0",
       "set": {},
       "say": "Finally, oxygen takes the electrons and becomes water. This step makes most of the ATP."
     }
@@ -145,28 +145,32 @@
       "count_from": "n_glucose",
       "color": "#D97757",
       "motion": "drift",
-      "max": 30
+      "max": 30,
+      "label": "Glucose"
     },
     {
       "part": null,
       "count_from": "n_pyruvate",
       "color": "#3E7CB1",
       "motion": "drift",
-      "max": 30
+      "max": 30,
+      "label": "Pyruvate"
     },
     {
       "part": null,
       "count_from": "n_co2",
       "color": "#4F7F45",
       "motion": "random_walk",
-      "max": 30
+      "max": 30,
+      "label": "Carbon dioxide"
     },
     {
       "part": null,
       "count_from": "n_atp",
       "color": "#8E5BB5",
       "motion": "random_walk",
-      "max": 30
+      "max": 30,
+      "label": "ATP"
     }
   ],
   "challenge": {

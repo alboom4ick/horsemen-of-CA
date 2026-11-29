@@ -20,7 +20,7 @@
 .hist-item.cur{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .hist-item.cur .hist-t b{color:var(--accent-2)}
 .hist-ic{width:30px;height:30px;flex:none;border-radius:8px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--border);color:var(--accent-2)}
-.hist-ic.experiment{color:#4F7F45}
+.hist-ic.experiment{color:#12A37A}
 .hist-t{flex:1;min-width:0;display:flex;flex-direction:column}
 .hist-t b{font:500 14.5px/1.3 var(--serif);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .hist-t small{color:var(--faint);font-size:11.5px}

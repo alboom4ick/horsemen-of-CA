@@ -13,7 +13,7 @@ import {drawnCount, layoutParticles, moveParticles, mulberry32, type Box} from "
 import type {Part, PartIndex} from "./indexParts";
 import {compileSpec, derive, onCarrier, paramLimits, partMatrix, riderPos, stepSim, type Compiled, type Plot} from "./model";
 
-const PALETTE = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5"];
+const PALETTE = ["#0047FF", "#FF7A45", "#12A37A", "#8E5BB5"];
 
 interface Drag { P: Part; grab: P2; id: string; eps: number; s: number; param?: SimSpec["params"][number]; last: number; }
 export const LIVE = {
@@ -253,7 +253,7 @@ function drawPlot(pl: Plot) {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext("2d")!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const L = 46, R = 8, T = 20, B = 8, C = LIVE.c!, d = pl.data;
-  g.font = "11px ui-sans-serif,system-ui,sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#73726C"; g.textAlign = "left"; g.fillText(pl.title, 8, 13);
+  g.font = "11px ui-sans-serif,system-ui,sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#5B6685"; g.textAlign = "left"; g.fillText(pl.title, 8, 13);
   if (!pl.xy && pl.series.length > 1) {
     let x = W - 8; g.textAlign = "right";
     pl.series.slice().reverse().forEach((id, j) => { const i = pl.series.length - 1 - j, name = C.meta[id]?.label || id; g.fillStyle = PALETTE[i % 4]; g.fillText(name, x, 13); x -= g.measureText(name).width + 12; });
@@ -268,10 +268,10 @@ function drawPlot(pl: Plot) {
   if (xb - xa < 1e-12) { xa -= 1; xb += 1; } else if (pl.xy) { const px = (xb - xa) * 0.08; xa -= px; xb += px; }
   const plo = pl.lo, phi = pl.hi;
   const X = (v: number) => L + (v - xa) / (xb - xa) * (W - L - R), Y = (v: number) => T + (phi - v) / (phi - plo) * (H - T - B);
-  g.strokeStyle = "#E6E3D9"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
+  g.strokeStyle = "#DFE5F2"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
   if (plo < 0 && phi > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(W - R, Y(0)); g.stroke(); g.setLineDash([]); }
   if (pl.xy && xa < 0 && xb > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(0), T); g.lineTo(X(0), H - B); g.stroke(); g.setLineDash([]); }
-  g.fillStyle = "#A3A199"; g.textAlign = "right"; g.font = "10px ui-monospace,Menlo,monospace"; g.fillText(fmt(phi), L - 4, T + 8); g.fillText(fmt(plo), L - 4, H - B);
+  g.fillStyle = "#9AA3BC"; g.textAlign = "right"; g.font = "10px ui-monospace,Menlo,monospace"; g.fillText(fmt(phi), L - 4, T + 8); g.fillText(fmt(plo), L - 4, H - B);
   const n = pl.xy ? 1 : pl.series.length; g.lineWidth = 1.8; g.lineJoin = "round";
   for (let j = 0; j < n; j++) { g.strokeStyle = PALETTE[j % 4]; g.beginPath(); d.forEach((q, i) => { const x = X(q[0]), y = Y(q[j + 1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); }
   if (pl.xy) { const q = d[d.length - 1]; g.fillStyle = PALETTE[0]; g.beginPath(); g.arc(X(q[0]), Y(q[1]), 3.5, 0, 7); g.fill(); }

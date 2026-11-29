@@ -23,11 +23,3 @@ const PATHS: Record<string, string> = {
 export function Icon({name, className = "i"}: {name: string; className?: string}) {
   return <svg className={className} viewBox="0 0 24 24" dangerouslySetInnerHTML={{__html: PATHS[name] ?? PATHS.diagram}} />;
 }
-
-export function Logo() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round">
-      <circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6" />
-    </svg>
-  );
-}

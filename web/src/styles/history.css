@@ -25,7 +25,7 @@
 .hist-t b{font:500 14.5px/1.3 var(--serif);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .hist-t small{color:var(--faint);font-size:11.5px}
 .hist-del{flex:none;border:0;background:transparent;color:var(--faint);border-radius:7px;padding:2px 8px;font-size:15px;opacity:0;transition:opacity .15s}
-.hist-item:hover .hist-del,.hist-del.sure{opacity:1}
+.hist-item:hover .hist-del,.hist-item:focus-within .hist-del,.hist-del:focus-visible,.hist-del.sure{opacity:1}
 .hist-del:hover{background:var(--hover);color:var(--danger)}
 .hist-del.sure{background:var(--danger);color:#fff;font-size:12px}
 .hist-empty{color:var(--faint);font-size:13px;text-align:center;padding:30px 18px}

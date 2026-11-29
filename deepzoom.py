@@ -52,6 +52,9 @@ TRUSTED = ["wikipedia.org", "britannica.com", "nasa.gov", "nih.gov", "ncbi.nlm.n
 KEYS = {}
 NO_THINKING_LEVEL = {}
 LIVE_THINKING = os.environ.get("GEMINI_LIVE_THINKING", "low")   # set to "high" for slower, more careful models
+# Planning a level (title, narration, picture prompt, directions): "low" answers in ~10 s instead of 20-40 s at the
+# model default, with the same quality. Set GEMINI_LEVEL_THINKING="" to use the model default.
+LEVEL_THINKING = os.environ.get("GEMINI_LEVEL_THINKING", "low")
 
 # ----------------------------------------------------------------------------------------------
 # Prompts
@@ -112,9 +115,10 @@ container first (eye -> the human head), then a system or context it belongs to 
 SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
 picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
 impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
-Return ONLY JSON: {"ok": true|false, "severity": "none" | "minor" | "major", "issues": ["max 3 issues, each max 20 words; empty list if ok"]}
-"score": 0-10 how well a teacher could use this picture for this subject, "better_prompt": "only when severity is major: a short,
-plain request (max 15 words) for a simple picture of the same subject that a vector drawing model can get right; else empty"
+Return ONLY one JSON object with all five keys:
+{"ok": true|false, "severity": "none" | "minor" | "major", "issues": ["max 3 issues, each max 20 words; empty list if ok"],
+ "score": 0-10 how well a teacher could use this picture for this subject, "better_prompt": "only when severity is major: a short,
+ plain request (max 15 words) for a simple picture of the same subject that a vector drawing model can get right; else empty"}
 severity is "major" ONLY when the picture is useless for teaching this: it shows a different or unrecognisable object, or most
 labels are nonsense or gibberish. A recognisable picture of the subject that is simplified, lacks parts, or lacks things the
 narration mentions is at most "minor" (missing parts are never "major")."""
@@ -171,6 +175,11 @@ MODEL
 - "time_scale": simulated seconds per real second (1 for everyday motion; larger for slow things like orbits or populations).
 - Instant changes (a bounce, a stop, a collision, hitting the ground) go into events with "set":
   {"when": "y <= 0 && vy < 0", "set": {"vy": "-e*vy", "y": "0"}}. "set" may only assign state ids. "say" is a short spoken remark.
+  An event's "set" runs at EVERY step while "when" is true, so write "when" so that the set itself makes it false again
+  (after the bounce vy > 0, so "vy < 0" is false). A time guard such as "t - t_last > 0.2" does NOT make it fire once.
+  To time or count something (one full swing, a lap) use a state flag with equation 0, set by two events:
+  {"when": "theta < 0 && armed < 0.5", "set": {"armed": "1"}} and
+  {"when": "theta >= 0 && armed > 0.5", "set": {"period": "t - t_last", "t_last": "t", "armed": "0"}}.
 
 BINDINGS (how the picture moves)
 - Keys ending in -2, -3 … are SEPARATE objects that share a name (see "note"): two crates, two wheels, left and right shoe.
@@ -292,13 +301,30 @@ enough for a small mathematical model (a few moving parts, 1-6 variables). Prefe
 # ----------------------------------------------------------------------------------------------
 # API clients
 # ----------------------------------------------------------------------------------------------
+def scrub(s):
+    """Upstream error bodies may echo a credential: never pass a key value on to the browser or the log."""
+    s = str(s)
+    for k in KEYS.values():
+        if k and len(k) >= 8:
+            s = s.replace(k, "***")
+    return s
+
+
+def log(msg):
+    try:
+        print(msg, flush=True)
+    except Exception:   # a closed terminal or an unprintable character (lone surrogate) must never fail a request
+        pass
+
+
 class ApiError(Exception):
     def __init__(self, status, message):
-        super().__init__(message)
+        super().__init__(scrub(message))
         self.status = status
 
 
 def post(url, body, headers, timeout):
+    """Local failures (socket timeout, DNS, refused connection) become 504; callers never retry those."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", **headers})
     try:
@@ -324,44 +350,152 @@ def gemini(system, parts, thinking=None):
     url, headers = f"{GEMINI_BASE}/models/{model}:generateContent", {"x-goog-api-key": KEYS["gemini"]}
     if thinking and not NO_THINKING_LEVEL.get(model):
         body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": thinking}
+    raw, attempt = None, 0
+    while raw is None:   # a local timeout (504 from post) is never retried
+        try:
+            raw, _ = post(url, body, headers, 120)
+        except ApiError as e:
+            if e.status in (429, 500, 503) and attempt < 2:   # overloaded or rate-limited: a short pause usually fixes it
+                time.sleep((1, 3)[attempt])
+                attempt += 1
+                continue
+            # Only an error about the thinking level means this model does not take one; any other 400 (a bad image,
+            # an invalid argument) must not switch every later call to the slow model default.
+            if e.status != 400 or "thinkingConfig" not in body["generationConfig"] or "think" not in str(e).lower():
+                raise
+            NO_THINKING_LEVEL[model] = True   # remember and use the model default from now on
+            del body["generationConfig"]["thinkingConfig"]
+    data = None
     try:
-        raw, _ = post(url, body, headers, 120)
-    except ApiError as e:
-        if e.status != 400 or "thinkingConfig" not in body["generationConfig"]:
-            raise
-        NO_THINKING_LEVEL[model] = True   # this model does not take a thinking level: remember and use its default
-        del body["generationConfig"]["thinkingConfig"]
-        raw, _ = post(url, body, headers, 120)
-    data = json.loads(raw)
-    try:
+        data = json.loads(raw)
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"] if not p.get("thought"))
-    except (KeyError, IndexError):
-        raise ApiError(502, f"Gemini returned no answer: {str(data)[:200]}")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        # compact the answer so the reason (finishReason SAFETY / MAX_TOKENS, promptFeedback) fits in the first 200 chars
+        why = json.dumps(data, ensure_ascii=False, separators=(",", ":")) if data is not None \
+            else re.sub(r"\s+", " ", raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw))
+        raise ApiError(502, f"Gemini returned no answer: {why[:200]}")
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     try:
-        return json.loads(text)
+        out = json.loads(text)
     except ValueError:
         raise ApiError(502, f"Gemini did not return JSON: {text[:200]}")
+    if isinstance(out, list) and len(out) == 1 and isinstance(out[0], dict):
+        out = out[0]   # JSON mode sometimes wraps the object in a list
+    if not isinstance(out, dict):
+        raise ApiError(502, "Gemini did not return a JSON object")
+    return out
+
+
+# Espresso pictures go into the page with innerHTML: drop everything that can run code or navigate. Comments, <style>,
+# ids, styles and data-* stay (the engine indexes parts by data-part and by <!--name--> comments). Patterns are matched
+# without trusting the markup's structure, so odd nesting or quoting can only remove more, never let an attribute through.
+_SVG_NAMES = (r"(?:[\w.-]+:)?(?:script|foreignobject|iframe|frame|frameset|object|embed|applet|form|set|animate[a-z]*"
+              r"|base|meta|link)")
+_SVG_BLOCK = re.compile(r"<(" + _SVG_NAMES + r")(?=[\t\n\f\r />])[^>]*?(?:/>|>.*?</\1[\t\n\f\r ]*>)", re.I | re.S)
+_SVG_TAG = re.compile(r"</?" + _SVG_NAMES + r"(?=[\t\n\f\r />])[^>]*>", re.I)
+_SVG_A = re.compile(r"</?(?:[\w.-]+:)?a(?=[\t\n\f\r />])[^>]*>", re.I)   # unwrap links, keep their children
+# An attribute name always follows whitespace, '/' or a closing quote (HTML tokenizer); the value is only looked at, so a
+# safe href's value is still scanned for attributes hidden inside it. An unquoted value is cut at '<': what is left of it
+# can only become a harmless name, and a label such as "one = 1</text>" keeps its closing tag.
+_SVG_ATTR = re.compile(r"(?<=[\t\n\f\r /\"'])(on[a-z]+|(?:[\w.-]+:)?href)[\t\n\f\r ]*=[\t\n\f\r ]*"
+                       r"(?=(\"[^\"]*\"|'[^']*'|[^\t\n\f\r ><]*))", re.I)
+
+
+def sanitize_svg(svg):
+    s, prev = str(svg), None
+    while s != prev:   # repeat until stable: a removal must never join its neighbours into a new tag or attribute
+        prev, s = s, _SVG_A.sub("", _SVG_TAG.sub("", _SVG_BLOCK.sub("", s)))
+        out, pos = [], 0
+        while True:
+            m = _SVG_ATTR.search(s, pos)
+            if not m:
+                break
+            val = m.group(2).strip("\"'").strip().lower()
+            tag = re.match(r"<\s*(?:[\w.-]+:)?([\w.-]+)", s[s.rfind("<", 0, m.start()):m.start()] or "")
+            pic = bool(tag) and tag.group(1).lower() in ("image", "feimage")   # data: pictures only where a picture goes
+            if m.group(1).lower().startswith("on") or not (val.startswith("#") or (pic and val.startswith("data:image/"))):
+                out.append(s[pos:m.start()] + " ")   # drop name and value
+                pos = m.end() + len(m.group(2))
+            else:
+                out.append(s[pos:m.end()])
+                pos = m.end()
+        s = "".join(out) + s[pos:]
+    return s
+
+
+def cache_put(f, text):
+    """Atomic write: a crash or a parallel reader never sees a half-written cache file."""
+    tmp = f.with_name(f"{f.name}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8", errors="replace")   # a lone surrogate must not leave a broken file
+        os.replace(str(tmp), str(f))
+    except OSError as e:   # a full disk or a missing folder costs the cache entry, never the answer
+        log(f"    cache write failed: {e}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def cache_get(f):
+    """A cached JSON object, or None (missing or corrupt: the corrupt file is removed and the result rebuilt)."""
+    try:
+        out = json.loads(f.read_text(encoding="utf-8"))
+        if isinstance(out, dict):
+            return out
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError):
+        pass
+    try:
+        f.unlink()
+    except OSError:
+        pass
+    return None
+
+
+ESPRESSO_LOCKS, ESPRESSO_GUARD = {}, threading.Lock()
 
 
 def espresso(prompt):
     """Returns (svg, cached). Cached on disk so repeated demo paths are instant."""
     f = CACHE / (hashlib.sha1(prompt.encode()).hexdigest()[:20] + ".svg")
-    if f.exists():
-        return f.read_text(encoding="utf-8"), True
-    body = {"model": "espresso", "messages": [{"role": "user", "content": prompt}], "labels": True}
-    for attempt in range(3):
+    with ESPRESSO_GUARD:
+        lock = ESPRESSO_LOCKS.setdefault(f.name, threading.Lock())
+    with lock:   # one paid request per prompt: a second caller (the browser asking for alt_prompt) waits for the cache
         try:
-            raw, _ = post(ESPRESSO_URL, body, {"Authorization": f"Bearer {KEYS['espresso']}"}, 300)
-            break
-        except ApiError as e:
-            if e.status in (429, 502, 504) and attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            raise
-    svg = json.loads(raw)["choices"][0]["message"]["content"] or ""
-    f.write_text(svg, encoding="utf-8")
-    return svg, False
+            svg = f.read_text(encoding="utf-8")
+            if "<svg" in svg.lower():   # anything else (an empty answer cached by an older version) is a miss
+                return sanitize_svg(svg), True
+        except (OSError, ValueError):
+            pass
+        body = {"model": "espresso", "messages": [{"role": "user", "content": prompt}], "labels": True}
+        for attempt in range(3):
+            try:
+                raw, _ = post(ESPRESSO_URL, body, {"Authorization": f"Bearer {KEYS['espresso']}"}, 120)
+                break
+            except ApiError as e:   # a local timeout (504) is never retried: it would only add another 2 minutes
+                if e.status in (429, 502, 503) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise
+        try:
+            svg = json.loads(raw)["choices"][0]["message"]["content"] or ""
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise ApiError(502, "Espresso returned no picture")
+        if not isinstance(svg, str) or "<svg" not in svg.lower():   # never cache an empty answer or a refusal
+            raise ApiError(502, "Espresso returned no picture")
+        svg = sanitize_svg(svg)
+        cache_put(f, svg)
+        return svg, False
+
+
+def txt(v, n):
+    return str(v if v is not None else "")[:n]
+
+
+def clean_path(p):
+    return [str(x)[:120] for x in p][-12:] if isinstance(p, list) else []
 
 
 def api_stt(audio, words):
@@ -454,6 +588,7 @@ def search_query(req, kind, value):
 
 
 def path_text(path):
+    path = clean_path(path)
     return " > ".join(path) if path else "(nothing yet)"
 
 
@@ -473,10 +608,10 @@ def depth_of(req):
 
 def api_level(req):
     _, depth_line, lim = depth_of(req)
-    action = req.get("action") or {}
+    action = req.get("action") if isinstance(req.get("action"), dict) else {}
     kind = action.get("type", "start")
     value = str(action.get("value", "")).strip()[:300]
-    user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n"
             f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}\n"
             f"{depth_line}")
     facts = tavily(search_query(req, kind, value))
@@ -484,14 +619,15 @@ def api_level(req):
         user += ("\n\nWEB FACTS (fresh web search; base the narration and the numbers on these and prefer them over memory; never "
                  "contradict them; leave out anything they disagree on). Also add to your JSON: \"sources\": [the numbers of the "
                  "facts you actually used].\n" + "\n".join(f"[{i + 1}] {x['title']} ({x['url']}): {x['content']}" for i, x in enumerate(facts)))
-    lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
+    lvl = gemini(SYSTEM_LEVEL, [{"text": user}], LEVEL_THINKING)
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
     lvl["picture_kind"] = lvl.get("picture_kind") if lvl.get("picture_kind") in ("drawing", "diagram", "chart", "map") else "diagram"
-    lvl["zoom_targets"] = [str(t) for t in (lvl.get("zoom_targets") or [])][:lim["labels_max"]]
-    lvl["directions"] = [d for d in (lvl.get("directions") or []) if isinstance(d, dict) and d.get("title")][:3]
-    lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
+    lst = lambda k: lvl.get(k) if isinstance(lvl.get(k), list) else []  # noqa: E731
+    lvl["zoom_targets"] = [str(t) for t in lst("zoom_targets")][:lim["labels_max"]]
+    lvl["directions"] = [d for d in lst("directions") if isinstance(d, dict) and d.get("title")][:3]
+    lvl["wider"] = [d for d in lst("wider") if isinstance(d, dict) and d.get("title")][:2]
     lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
     lvl["subject"] = str(lvl.get("subject") or "").strip()[:80]
     used = []
@@ -507,13 +643,14 @@ def api_level(req):
 
 
 def api_options(req):
-    user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
-            f"CURRENT LEVEL: {(req.get('path') or ['?'])[-1]}")
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+            f"CURRENT LEVEL: {(clean_path(req.get('path')) or ['?'])[-1]}")
     if req.get("mode") == "wider":
         system, n = SYSTEM_WIDER, 2
     else:
         system, n = SYSTEM_OPTIONS, 3
-    opts = gemini(system, [{"text": user}]).get("options") or []
+    opts = gemini(system, [{"text": user}], LEVEL_THINKING)
+    opts = opts.get("options") if isinstance(opts, dict) and isinstance(opts.get("options"), list) else []
     return {"options": [o for o in opts if isinstance(o, dict) and o.get("title")][:n]}
 
 
@@ -521,6 +658,9 @@ def engine_of(svg):
     """Espresso answers either from its library of exact textbook diagrams (named <g data-part> groups, 1-3 s) or with a
     freshly generated illustration (~20 s, sometimes wrong). The first kind can be trusted, the second is fact-checked."""
     return "library" if "data-part=" in svg else "generated"
+
+
+DRAW_DEADLINE = 140   # seconds: answer (or fail) before the browser gives up on /api/draw at 150 s
 
 
 def api_draw(req):
@@ -532,6 +672,8 @@ def api_draw(req):
     if alt.lower() == prompt.lower():
         alt = ""
     t0, box = time.time(), {}
+    deadline = t0 + DRAW_DEADLINE
+    too_slow = ApiError(504, "Espresso is too slow right now — please try again.")
 
     def draw(key, text):
         try:
@@ -539,10 +681,16 @@ def api_draw(req):
         except ApiError as e:
             box[key] = e
         except Exception as e:  # never leave the waiting loop without an answer
-            box[key] = ApiError(502, repr(e))
+            log(f"    espresso failed: {e!r}")
+            box[key] = ApiError(502, "Espresso request failed")
 
     def good(key):
         return isinstance(box.get(key), tuple)
+
+    def wait(key, until=None):   # every wait ends at the overall deadline; late answers still land in the cache
+        while key not in box and time.time() < min(until or deadline, deadline):
+            time.sleep(0.1)
+        return key in box
 
     def answer(key, text, fallback=""):
         svg, cached = box[key]
@@ -553,47 +701,55 @@ def api_draw(req):
     if alt:
         time.sleep(0.55)   # Espresso allows 2 requests per second
         threading.Thread(target=draw, args=("alt", alt), daemon=True).start()
-    while "main" not in box:
+    while "main" not in box and time.time() < deadline:
         # the library answers within seconds: once the plain diagram is there and the planned picture is still being
         # generated, show the diagram now (the other request finishes in the background and lands in the cache)
         if good("alt") and engine_of(box["alt"][0]) == "library" and time.time() - t0 > 6:
             return answer("alt", alt)
         time.sleep(0.1)
+    if "main" not in box:
+        if good("alt"):
+            return answer("alt", alt)
+        raise too_slow
     if good("main") and engine_of(box["main"][0]) == "library":
         return answer("main", prompt)
     if alt:
-        while "alt" not in box and time.time() - t0 < 12:
-            time.sleep(0.1)
+        wait("alt", t0 + 12)
         if good("alt") and engine_of(box["alt"][0]) == "library":
             return answer("alt", alt)
     if good("main"):
         return answer("main", prompt, alt)   # generated: the browser fact-checks it and may fall back to alt_prompt
     err = box["main"]
     if alt:
-        while "alt" not in box:
-            time.sleep(0.1)
+        wait("alt")
         if good("alt"):
             return answer("alt", alt)
     if err.status != 422 or not req.get("title"):
         raise err
-    used = f"a labelled diagram of {req['title']}"  # Espresso could not draw the words: try a plain diagram
-    svg, cached = espresso(used)
-    return {"svg": svg, "cached": cached, "seconds": round(time.time() - t0, 1), "prompt_used": used,
-            "engine": engine_of(svg), "alt_prompt": ""}
+    used = f"a labelled diagram of {txt(req['title'], 120)}"  # Espresso could not draw the words: try a plain diagram
+    threading.Thread(target=draw, args=("plain", used), daemon=True).start()
+    if not wait("plain"):
+        raise too_slow
+    if not good("plain"):
+        raise box["plain"]
+    return answer("plain", used)
 
 
 def api_verify(req):
     png = str(req.get("png", "")).split(",")[-1]
-    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\n"
-            f"MEANT TO SHOW: {req.get('prompt', '')}\nNARRATION: {req.get('narration', '')}")
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nLEVEL: {txt(req.get('title'), 120)}\n"
+            f"MEANT TO SHOW: {txt(req.get('prompt'), 2000)}\nNARRATION: {txt(req.get('narration'), 2000)}")
     if req.get("replacement"):
         user += ("\nNOTE: this is a simpler replacement picture for the same level. Judge only whether it correctly shows "
                  "the subject; it does not have to contain everything the narration mentions.")
     res = gemini(SYSTEM_VERIFY, [{"text": user}, {"inlineData": {"mimeType": "image/png", "data": png}}])
-    ok = bool(res.get("ok", True))
-    sev = res.get("severity") if res.get("severity") in ("none", "minor", "major") else ("none" if ok else "minor")
+    sev = res.get("severity") if res.get("severity") in ("none", "minor", "major") else None
+    # a missing (or non-boolean) "ok" follows the severity; a useless picture is never ok
+    ok = (res["ok"] if isinstance(res.get("ok"), bool) else sev in (None, "none")) and sev != "major"
+    sev = sev or ("none" if ok else "minor")
     score = num(res.get("score"), 10.0 if ok else (2.0 if sev == "major" else 6.0))
-    return {"ok": ok, "severity": "none" if ok else sev, "issues": [str(i) for i in (res.get("issues") or [])][:3],
+    issues = res.get("issues") if isinstance(res.get("issues"), list) else []
+    return {"ok": ok, "severity": "none" if ok else sev, "issues": [str(i) for i in issues][:3],
             "score": min(max(score, 0.0), 10.0), "better_prompt": str(res.get("better_prompt") or "").strip()[:160]}
 
 
@@ -615,7 +771,7 @@ TRANSFORMS, STYLES = explainer.TRANSFORMS, explainer.STYLES   # one source for t
 ORIGINS = ("center", "top", "bottom", "left", "right")
 WIDGETS = ("slider", "toggle", "select", "stepper")
 MOTIONS = ("random_walk", "drift", "still")
-SIM_VERSION = 10   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+SIM_VERSION = 12   # bump to invalidate cached SimSpecs when the schema or the prompt changes
 
 
 def num(v, default=None):
@@ -635,13 +791,17 @@ def color(v, default):
 LABEL_CAP, SAY_CAP = explainer.LABEL_MAX + 20, max(L["narration_chars"] for L in explainer.LIMITS_BY_DEPTH.values())
 
 
-def validate_spec(spec, part_keys, strict=True):
+def validate_spec(spec, part_keys, strict=True, need_binding=True):
     """Returns a cleaned SimSpec. strict=True raises on anything suspicious (so Gemini can be asked to fix it);
-    strict=False keeps the valid core and silently drops broken optional items."""
+    strict=False keeps the valid core and silently drops broken optional items. need_binding=False (compiled explainers)
+    accepts a picture on which nothing moves; otherwise a picture with parts needs something that animates.
+    Model output can hold any JSON type anywhere, so every membership test checks for a string first."""
     if not isinstance(spec, dict):
         raise ValueError("the SimSpec must be a JSON object")
     keys = set(part_keys)
-    items = lambda k, n: [x for x in (spec.get(k) or []) if isinstance(x, dict)][:n]  # noqa: E731
+    lst = lambda v: v if isinstance(v, list) else []  # noqa: E731
+    items = lambda k, n: [x for x in lst(spec.get(k)) if isinstance(x, dict)][:n]  # noqa: E731
+    is_key = lambda v: isinstance(v, str) and v in keys  # noqa: E731
 
     def drop(msg):
         if strict:
@@ -738,7 +898,7 @@ def validate_spec(spec, part_keys, strict=True):
             r = b.get("range") if isinstance(b.get("range"), list) and len(b.get("range")) == 2 else [0, 1]
             lo, hi = num(r[0], 0.0), num(r[1], 1.0)
             nb["range"] = [lo, hi if hi != lo else lo + 1]
-            cs = [c for c in (b.get("colors") or []) if isinstance(c, str) and COLOR.match(c)][:4]
+            cs = [c for c in lst(b.get("colors")) if isinstance(c, str) and COLOR.match(c)][:4]
             nb["colors"] = cs if len(cs) >= 2 else ["#9CC7F0", "#E5533C"]
         out["bindings"].append(nb)
     out["attach"] = []
@@ -750,16 +910,13 @@ def validate_spec(spec, part_keys, strict=True):
         if any(x["part"] == child for x in out["attach"]):
             continue   # one parent per part
         out["attach"].append({"part": child, "to": parent, "mode": "pin" if at.get("mode") == "pin" else "rigid"})
-    if not out["bindings"] and keys:   # a picture with no parts (an ExplainerSpec diagram) has nothing to bind
-        raise ValueError("no valid binding: at least one part of the picture must move (use the exact PARTS keys: "
-                         + ", ".join(sorted(keys)) + ")")
 
     out["vectors"] = []
     for v in items("vectors", 6):
         at = v.get("at")
         if isinstance(at, list) and len(at) == 2 and all(num(c) is not None for c in at):
             at = [num(at[0]), num(at[1])]
-        elif not (isinstance(at, str) and at in keys):
+        elif not is_key(at):
             drop(f"vector 'at' must be a PARTS key or [x, y], got '{at}'")
             continue
         try:
@@ -769,10 +926,10 @@ def validate_spec(spec, part_keys, strict=True):
             drop(str(err))
 
     out["trails"] = [{"part": t["part"], "color": color(t.get("color"), "#0047FF")}
-                     for t in items("trails", 3) if t.get("part") in keys]
+                     for t in items("trails", 3) if is_key(t.get("part"))]
     out["flows"] = []
     for fl in items("flows", 4):
-        if fl.get("along") not in keys:
+        if not is_key(fl.get("along")):
             drop(f"flow 'along' must be a PARTS key, got '{fl.get('along')}'")
             continue
         try:
@@ -782,18 +939,19 @@ def validate_spec(spec, part_keys, strict=True):
         except ValueError as err:
             drop(str(err))
 
+    is_name = lambda v: isinstance(v, str) and v in names  # noqa: E731
     out["plots"] = []
     for pl in items("plots", 2):
         title = str(pl.get("title") or "")[:50]
-        if pl.get("x") in names and pl.get("y") in names:
+        if is_name(pl.get("x")) and is_name(pl.get("y")):
             out["plots"].append({"title": title, "x": pl["x"], "y": pl["y"]})
             continue
-        series = [s for s in (pl.get("series") or []) if s in names][:3]
+        series = [s for s in lst(pl.get("series")) if is_name(s)][:3]
         if series:
             out["plots"].append({"title": title, "series": series})
         else:
             drop("a plot needs 'series' (ids from state/derived) or 'x' and 'y'")
-    if not out["plots"]:
+    if not out["plots"] and "plots" not in spec:   # an explicit [] (a basic explainer: no plots on screen) stays empty
         out["plots"] = [{"title": out["state"][0]["label"] + " vs time", "series": [state_ids[0]]}]
 
     param_ids = {p["id"] for p in out["params"]}
@@ -811,19 +969,24 @@ def validate_spec(spec, part_keys, strict=True):
     for pt in items("particles", 6):
         part = pt.get("part")
         cf = pt.get("count_from")
-        if (part is not None and not (isinstance(part, str) and part in keys)) or not (isinstance(cf, str) and cf in state_ids):
+        if (part is not None and not is_key(part)) or not (isinstance(cf, str) and cf in state_ids):
             drop(f"particles need a PARTS key (or null) and a state id in 'count_from', got '{part}' / '{pt.get('count_from')}'")
             continue
         out["particles"].append({"part": part, "count_from": pt["count_from"], "color": color(pt.get("color"), "#B5432F"),
                                  "motion": pt.get("motion") if pt.get("motion") in MOTIONS else "random_walk",
                                  "max": int(min(max(num(pt.get("max"), 40), 1), 200))})
+        if isinstance(pt.get("label"), str) and pt["label"].strip():   # the LIVE panel's particle legend
+            out["particles"][-1]["label"] = pt["label"].strip()[:40]
+    if need_binding and keys and not (out["bindings"] or out["particles"] or out["flows"] or out["vectors"]):
+        raise ValueError("no valid binding: at least one part of the picture must move (use the exact PARTS keys: "
+                         + ", ".join(sorted(keys)) + ")")
 
     out["events"] = []
     for ev in items("events", 24):
         try:
             sets = {k: check_expr(x, names) for k, x in (ev.get("set") or {}).items() if k in state_ids}
             out["events"].append({"when": check_expr(ev.get("when", ""), names), "say": str(ev.get("say") or "")[:SAY_CAP], "set": sets})
-        except (ValueError, AttributeError) as err:
+        except (ValueError, AttributeError, TypeError) as err:
             drop(str(err))
 
     ch = spec.get("challenge")
@@ -832,19 +995,24 @@ def validate_spec(spec, part_keys, strict=True):
             out["challenge"] = {"goal": str(ch["goal"])[:200], "check": check_expr(ch["check"], names)}
         except ValueError as err:
             drop(str(err))
-    out["what_if"] = [str(w)[:80] for w in (spec.get("what_if") or []) if isinstance(w, str)][:4]
-    out["readouts"] = [r for r in (spec.get("readouts") or []) if r in names and r not in {p["id"] for p in out["params"]}][:6]
+    out["what_if"] = [str(w)[:80] for w in lst(spec.get("what_if")) if isinstance(w, str)][:4]
+    out["readouts"] = [r for r in lst(spec.get("readouts")) if is_name(r) and r not in param_ids][:6]
     return out
 
 
 def clean_parts(req):
     """The part index the browser built from the SVG: [{key, name, bbox, shapes}] (trusted only as far as strings/numbers)."""
     parts = []
-    for p in (req.get("parts") or [])[:60]:
+    for p in (req.get("parts") if isinstance(req.get("parts"), list) else [])[:60]:
         if isinstance(p, dict) and isinstance(p.get("key"), str) and p["key"]:
             parts.append({"key": p["key"][:60], "name": str(p.get("name") or "")[:80], "label": str(p.get("label") or "")[:80],
-                          "note": str(p.get("note") or "")[:120], "bbox": p.get("bbox"), "shapes": (p.get("shapes") or [])[:6]})
+                          "note": str(p.get("note") or "")[:120], "bbox": p.get("bbox"),
+                          "shapes": p["shapes"][:6] if isinstance(p.get("shapes"), list) else []})
     return parts
+
+
+# Anything model output can make validate_spec trip over: repaired or dropped, never a 500.
+SPEC_ERRORS = (ValueError, TypeError, KeyError, AttributeError, IndexError)
 
 
 def api_simulate(req):
@@ -852,12 +1020,17 @@ def api_simulate(req):
     keys = [p["key"] for p in parts]
     if not keys:
         raise ApiError(422, "This picture has no separate vector parts to animate")
-    brief = str(req.get("brief") or "")[:2000]
-    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), req.get("title"), brief, keys]).encode()).hexdigest()[:20]
+    brief, title = str(req.get("brief") or "")[:2000], txt(req.get("title"), 120)
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
+    ck = hashlib.sha1(json.dumps([SIM_VERSION, model, req.get("key"), title, brief, keys]).encode()).hexdigest()[:20]
     f = CACHE / f"sim_{ck}.json"
-    if f.exists() and not req.get("fresh"):
-        return json.loads(f.read_text(encoding="utf-8"))
-    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+    cached = None if req.get("fresh") else cache_get(f)
+    if cached is not None:
+        try:   # validator fixes reach old cache files too
+            return validate_spec(cached, keys, strict=False)
+        except SPEC_ERRORS:
+            pass
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nLEVEL: {title}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
             f"EXPERIMENT BRIEF: {brief or '(none: choose the most instructive model for this picture)'}\n"
             f"VIEWBOX: {str(req.get('viewBox', ''))[:80]}\nPARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
     content = [{"text": user}]
@@ -872,15 +1045,15 @@ def api_simulate(req):
         try:
             spec = validate_spec(raw, keys)
             break
-        except ValueError as e:
-            err = str(e)
-            print(f"    simspec rejected: {err}")
+        except SPEC_ERRORS as e:
+            err = str(e) if isinstance(e, ValueError) else f"the SimSpec has an unexpected shape ({type(e).__name__}: {e}); follow the schema exactly"
+            log(f"    simspec rejected: {err}")
     if spec is None:
         try:
             spec = validate_spec(raw, keys, strict=False)
-        except ValueError as e:
+        except SPEC_ERRORS as e:
             raise ApiError(502, f"Gemini could not build a valid simulation for this picture: {e}")
-    f.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    cache_put(f, json.dumps(spec))
     return spec
 
 
@@ -893,7 +1066,7 @@ def merge_patch(spec, patch):
             by = {x["id"]: x for x in out.get(k) or []}
             order = list(by)
             for x in patch[k]:
-                if isinstance(x, dict) and x.get("id"):
+                if isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]:
                     if x["id"] not in by:
                         order.append(x["id"])
                     by[x["id"]] = {**by.get(x["id"], {}), **x}
@@ -907,32 +1080,46 @@ def merge_patch(spec, patch):
 
 
 def api_whatif(req):
-    keys = [str(k)[:60] for k in (req.get("parts") or []) if isinstance(k, str)][:80]
+    keys = [str(k)[:60] for k in (req.get("parts") if isinstance(req.get("parts"), list) else []) if isinstance(k, str)][:80]
+    locked = bool(req.get("locked"))   # a compiled explainer: the learner approved its parts, nothing new without a rebuild
     try:
-        spec = validate_spec(req.get("spec"), keys, strict=False)
-    except ValueError as e:
+        spec = validate_spec(req.get("spec"), keys, strict=False, need_binding=not locked)
+    except SPEC_ERRORS as e:
         raise ApiError(400, f"Bad SimSpec: {e}")
-    values = {k: num(v) for k, v in (req.get("values") or {}).items() if isinstance(k, str) and num(v) is not None}
-    user = (f"TOPIC: {req.get('topic', '')}\nSCENE: {req.get('title', '')}\nPARTS KEYS: {', '.join(keys)}\n"
+    raw_values = req.get("values") if isinstance(req.get("values"), dict) else {}
+    values = {k: num(v) for k, v in list(raw_values.items())[:64] if IDENT.match(k) and num(v) is not None}
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nSCENE: {txt(req.get('title'), 120)}\nPARTS KEYS: {', '.join(keys)}\n"
             f"CURRENT SIMSPEC:\n{json.dumps(spec, ensure_ascii=False)}\nCURRENT VALUES: {json.dumps(values)}\n"
             f"LEARNER SAYS: {str(req.get('question', ''))[:300]}")
+    if locked:
+        user += ("\nTHE MODEL IS LOCKED: do not add state or param ids, events or bindings; change only param values, "
+                 "state values or the equations of existing state ids.")
 
-    locked = bool(req.get("locked"))
     old_ids = {x["id"] for k in ("state", "params") for x in spec.get(k) or []}
+    old_values = {p["id"]: p["value"] for p in spec["params"]}
 
     def apply(res, with_patch):
         new = merge_patch(spec, res.get("patch") if with_patch else None)
         if locked:   # the learner has not approved new ids yet: keep the old ones, drop the added ones
-            drop = {x["id"] for k in ("state", "params") for x in new.get(k) or []} - old_ids
+            drop = {x.get("id") for k in ("state", "params") for x in new.get(k) or [] if isinstance(x, dict)} - old_ids
             for k in ("state", "params"):
-                new[k] = [x for x in new.get(k) or [] if x["id"] not in drop]
-            new["equations"] = {k: v for k, v in (new.get("equations") or {}).items() if k not in drop}
+                new[k] = [x for x in new.get(k) or [] if isinstance(x, dict) and x.get("id") not in drop]
+            new["equations"] = {k: v for k, v in (new.get("equations") or {}).items() if k not in drop} \
+                if isinstance(new.get("equations"), dict) else spec["equations"]
+            # events hold the approved event processes, the transition machines and the stage narration: a patch never
+            # replaces them; bindings may be changed per part and attribute but never lost
+            new["events"] = spec["events"]
+            by = {(b["part"], b["attr"]): b for b in spec["bindings"]}
+            for b in new.get("bindings") if isinstance(new.get("bindings"), list) else []:
+                if isinstance(b, dict):
+                    by[(str(b.get("part")), str(b.get("attr")))] = b
+            new["bindings"] = list(by.values())
         want = res.get("params") if isinstance(res.get("params"), dict) else {}
         for p in new.get("params") or []:
-            v = num(want.get(p.get("id")))
+            v = num(want.get(p.get("id"))) if isinstance(p, dict) and isinstance(p.get("id"), str) else None
             if v is not None:   # "double the stiffness" may leave the slider range: widen it
                 p["value"], p["min"], p["max"] = v, min(num(p.get("min"), v), v), max(num(p.get("max"), v), v)
-        return validate_spec(new, keys)
+        return validate_spec(new, keys, need_binding=not locked)
 
     err, res, new = None, {}, None
     for _ in range(2):
@@ -943,28 +1130,60 @@ def api_whatif(req):
         try:
             new = apply(res, True)
             break
-        except ValueError as e:
-            err = str(e)
-            print(f"    what-if patch rejected: {err}")
-    if new is None:
+        except SPEC_ERRORS as e:
+            err = str(e) if isinstance(e, ValueError) else f"the patch has an unexpected shape ({type(e).__name__}: {e})"
+            log(f"    what-if patch rejected: {err}")
+    applied = new is not None
+    say, extra = str(res.get("say") or "Done.")[:500], {}
+    if not applied:
         try:
             new = apply(res, False)   # keep at least the parameter changes
-        except ValueError:
+        except SPEC_ERRORS:
             new = spec
-    say, extra = str(res.get("say") or "Done.")[:500], {}
+        # never let Gemini's sentence claim a change the validator threw away
+        moved = any(p["value"] != old_values.get(p["id"]) for p in new["params"])
+        why = re.split(r" \(", err or "", 1)[0][:120]   # the validator's first clause: "unknown function 'fabs' in ..."
+        say = ("I couldn't build that change into the model" + (f" ({why})" if why else "") + "."
+               + (" I only changed the slider values." if moved else " Nothing changed."))
     if locked:
-        added = merge_patch(spec, res.get("patch")) if isinstance(res.get("patch"), dict) else spec
-        added = {x["id"]: x for k in ("state", "params") for x in added.get(k) or []}
+        try:
+            added = merge_patch(spec, res.get("patch")) if isinstance(res.get("patch"), dict) else spec
+        except SPEC_ERRORS:
+            added = spec
+        added = {x["id"]: x for k in ("state", "params") for x in added.get(k) or []
+                 if isinstance(x, dict) and isinstance(x.get("id"), str)}
         need = sorted(set(added) - old_ids)
         if need:
             names = ", ".join(str(added[i].get("label") or i) for i in need)
-            say = (f"{say} This needs new parts of the model ({names}: {', '.join(need)}). Choose “Rebuild model” and add "
-                   "them when you approve the new plan.")[:700]
+            applied = False
+            try:   # nothing of this patch was approved: keep only the slider values, so the reply and the model agree
+                new = apply(res, False)
+            except SPEC_ERRORS:
+                new = spec
+            moved = any(isinstance(p, dict) and p.get("value") != old_values.get(p.get("id")) for p in new.get("params") or [])
+            say = (("I only changed the slider values. " if moved else "")
+                   + f"I can't add that to the approved model yet: it needs new parts ({names}: {', '.join(need)}). "
+                   "Choose “Rebuild model” and add them when you approve the new plan.")[:700]
             extra = {"needs_approval": need}
+        elif applied and isinstance(res.get("patch"), dict) and isinstance(res["patch"].get("events"), list):
+            norm = lambda evs: [(str(e.get("when")).replace(" ", ""), json.dumps(e.get("set") or {}, sort_keys=True), str(e.get("say") or ""))
+                                for e in evs if isinstance(e, dict)]  # noqa: E731
+            if norm(res["patch"]["events"]) != norm(spec["events"]):   # added, removed or edited: the approved ones are kept
+                try:   # the events were dropped: if the rest of the patch changed nothing, the patch was not applied
+                    applied = new != apply(res, False)
+                except SPEC_ERRORS:
+                    pass
+                if applied:
+                    say = f"{say} Changing the model's events needs a new plan: choose “Rebuild model” for that."[:700]
+                else:   # never let Gemini's sentence claim the event it could not add
+                    moved = any(p["value"] != old_values.get(p["id"]) for p in new["params"])
+                    say = ("I can't change the events of the approved model yet."
+                           + (" I only changed the slider values." if moved else " Nothing changed.")
+                           + " Choose “Rebuild model” to add them when you approve the new plan.")
     ids = {s["id"] for s in new["state"]}
     state = {k: num(v) for k, v in (res.get("state") or {}).items() if k in ids and num(v) is not None} \
         if isinstance(res.get("state"), dict) else {}
-    return {"say": say, "spec": new, "state": state, "restart": bool(res.get("restart")), **extra}
+    return {"say": say, "spec": new, "state": state, "restart": bool(res.get("restart")), "applied": applied, **extra}
 
 
 def api_explainer_propose(req):
@@ -972,9 +1191,12 @@ def api_explainer_propose(req):
     if depth not in explainer.DEPTHS:
         raise ApiError(400, f"depth must be one of {', '.join(explainer.DEPTHS)}")
     parts = clean_parts(req)
-    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+    want = re.sub(r"\s+", " ", str(req.get("want") or "")).strip()[:300]   # a what-if the locked model could not do
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nLEVEL: {txt(req.get('title'), 120)}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
             f"EXPERIMENT BRIEF: {str(req.get('brief') or '')[:2000] or '(none)'}\nDEPTH: {depth}\n"
             f"PARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
+    if want:
+        user += f"\nTHE LEARNER ALSO WANTS: {want}"
     err, sk = None, None
     for _ in range(2):
         fix = [{"text": explainer.repair_text(err)}] if err else []
@@ -982,11 +1204,11 @@ def api_explainer_propose(req):
         if isinstance(raw, dict):
             raw = {**raw, "meta": {**(raw.get("meta") if isinstance(raw.get("meta"), dict) else {}), "depth": depth}}
         try:
-            sk = explainer.validate_skeleton(raw)
+            sk = explainer.validate_skeleton(raw, check_scope=True)   # Gemini can still repair excluded terms here
             break
         except explainer.SpecError as e:
             err = e.errors
-            print(f"    skeleton rejected: {e}")
+            log(f"    skeleton rejected: {e}")
     if sk is None:
         raise ApiError(502, "Gemini could not propose a valid skeleton: " + "; ".join(err))
     return {"skeleton": sk}
@@ -1000,11 +1222,17 @@ def api_explainer_compile(req):
     parts = clean_parts(req)
     keys = [p["key"] for p in parts]
     brief = str(req.get("brief") or "")[:2000]
-    ck = hashlib.sha1(json.dumps([SIM_VERSION, req.get("key"), skeleton, keys, brief], sort_keys=True).encode()).hexdigest()[:20]
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
+    ck = hashlib.sha1(json.dumps([SIM_VERSION, model, req.get("key"), skeleton, keys, brief], sort_keys=True).encode()).hexdigest()[:20]
     f = CACHE / f"explainer_{ck}.json"
-    if f.exists() and not req.get("fresh"):
-        return json.loads(f.read_text(encoding="utf-8"))
-    user = (f"TOPIC: {req.get('topic', '')}\nLEVEL: {req.get('title', '')}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
+    cached = None if req.get("fresh") else cache_get(f)
+    if cached is not None:
+        try:   # the cache keeps the ExplainerSpec; compiling it again on every read lets compiler fixes reach old files
+            spec = explainer.validate_explainer(cached["explainer"], keys)
+            return {"explainer": spec, "sim": validate_spec(explainer.compile_to_simspec(spec), keys, need_binding=False)}
+        except SPEC_ERRORS as e:
+            log(f"    cached explainer rebuilt: {e}")
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nLEVEL: {txt(req.get('title'), 120)}\nNARRATION: {str(req.get('narration', ''))[:800]}\n"
             f"EXPERIMENT BRIEF: {brief or '(none)'}\n"
             f"SKELETON:\n{json.dumps(skeleton, ensure_ascii=False)}\nVIEWBOX: {str(req.get('viewBox', ''))[:80]}\n"
             f"PARTS:\n{json.dumps(parts, ensure_ascii=False)[:24000]}")
@@ -1020,7 +1248,8 @@ def api_explainer_compile(req):
             raw = explainer.lock_scope(raw, skeleton)   # the learner's "leave out" terms are always enforced
             explainer.check_lock(raw, skeleton)
             spec = explainer.validate_explainer(raw, keys)
-            sim = validate_spec(explainer.compile_to_simspec(spec), keys)
+            # an explainer may animate with particles and readouts only: nothing on the picture has to move
+            sim = validate_spec(explainer.compile_to_simspec(spec), keys, need_binding=False)
             result = {"explainer": spec, "sim": sim}
             break
         except explainer.SpecError as e:
@@ -1029,10 +1258,10 @@ def api_explainer_compile(req):
             err = [str(e)]
         except (TypeError, KeyError, AttributeError, IndexError) as e:   # a shape the validator missed: repair, never a 500
             err = [f"the spec has an unexpected shape ({type(e).__name__}: {e}); follow the schema exactly"]
-        print(f"    explainer rejected: {'; '.join(err)}")
+        log(f"    explainer rejected: {'; '.join(err)}")
     if result is None:
         raise ApiError(502, "Gemini could not build a valid explainer: " + "; ".join(err))
-    f.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    cache_put(f, json.dumps({"explainer": result["explainer"]}))
     return result
 
 
@@ -1041,23 +1270,24 @@ def api_experiment(req):
     idea = str(req.get("idea", "")).strip()[:300]
     if not idea:
         raise ApiError(400, "Describe the experiment first")
-    user = f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}\n{depth_line}"
+    user = f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}\n{depth_line}"
     lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING)
     for k in ("title", "narration", "picture_prompt", "sim_brief"):
         if not isinstance(lvl, dict) or not lvl.get(k):
             raise ApiError(502, f"Gemini answer is missing '{k}'")
+    zt = lvl.get("zoom_targets") if isinstance(lvl.get("zoom_targets"), list) else []
     return {"title": str(lvl["title"])[:80], "narration": str(lvl["narration"])[:900], "picture_kind": "diagram",
             "picture_prompt": str(lvl["picture_prompt"])[:600], "sim_brief": str(lvl["sim_brief"])[:2000],
             "subject": str(lvl.get("subject") or "").strip()[:80],
-            "zoom_targets": [str(t) for t in (lvl.get("zoom_targets") or [])][:lim["labels_max"]], "directions": []}
+            "zoom_targets": [str(t) for t in zt][:lim["labels_max"]], "directions": []}
 
 
 def api_experiments(req):
-    path = req.get("path") or []
-    user = (f"TOPIC: {req.get('topic') or '(none yet: suggest classic school physics experiments)'}\n"
+    path = clean_path(req.get("path"))
+    user = (f"TOPIC: {txt(req.get('topic'), 300) or '(none yet: suggest classic school physics experiments)'}\n"
             f"PATH SO FAR: {path_text(path)}\nCURRENT LEVEL: {path[-1] if path else '(none)'}")
     opts = gemini(SYSTEM_EXPERIMENTS, [{"text": user}], LIVE_THINKING)
-    opts = opts.get("options") if isinstance(opts, dict) else []
+    opts = opts.get("options") if isinstance(opts, dict) and isinstance(opts.get("options"), list) else []
     return {"options": [{"title": str(o["title"])[:60], "teaser": str(o.get("teaser") or "")[:120], "idea": str(o["idea"])[:300]}
                         for o in (opts or []) if isinstance(o, dict) and o.get("title") and o.get("idea")][:3]}
 
@@ -1067,7 +1297,18 @@ ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api
           "/api/experiments": api_experiments,
           "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
+SMALL_BODY = 256 * 1024          # routes without a picture or a SimSpec
+BIG_ROUTES = ("/api/verify", "/api/simulate", "/api/whatif", "/api/explainer/propose", "/api/explainer/compile",
+              "/api/stt")   # a spoken question as WAV is ~32 KB per second
 RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
+# The React app has no inline script; /classic does, so it gets no CSP.
+REACT_CSP = "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+def local_name(host):
+    """True for localhost, 127.0.0.1, ::1 and *.localhost (any port already removed)."""
+    host = (host or "").lower().rstrip(".")
+    return host in ("localhost", "127.0.0.1", "[::1]", "::1") or host.endswith(".localhost")
 
 
 def rate_ok(ip):
@@ -1083,18 +1324,46 @@ def rate_ok(ip):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, status, body, ctype="application/json"):
+    timeout = 60   # bounds reads and writes on the browser's socket (a stalled upload), not the upstream calls
+
+    def _send(self, status, body, ctype="application/json", headers=None):
         if isinstance(body, (dict, list)):
-            body = json.dumps(body, ensure_ascii=False).encode()
+            body = json.dumps(body).encode()   # ASCII escapes: a lone surrogate in model text cannot break the reply
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def _refuse(self, post, ctype="application/json"):
+        """Stops cross-site requests and DNS rebinding before they reach the paid APIs: the Host must be local, a present
+        Origin must be local, and a POST must declare JSON (which a cross-site form or no-cors fetch cannot do without a
+        CORS preflight that this server never answers). Returns (status, message) or None."""
+        host = (self.headers.get("Host") or "").strip()
+        name = host[:host.find("]") + 1] if host.startswith("[") else host.rsplit(":", 1)[0]
+        if not local_name(name):
+            return 403, "Forbidden host"
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            try:
+                o = urlparse(origin)
+                ok = o.scheme in ("http", "https") and local_name(o.hostname)
+            except ValueError:
+                ok = False
+            if not ok:
+                return 403, "Forbidden origin"
+        if post and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != ctype:
+            return 415, f"Content-Type must be {ctype}"   # audio/wav (/api/stt) is not CORS-safelisted either
+        return None
+
     def do_GET(self):
         path = urlparse(self.path).path
+        bad = self._refuse(False)
+        if bad:
+            return self._send(bad[0], {"error": bad[1]})
         react = (WEB_DIST / "index.html").is_file()
         if path == "/classic" or (path == "/" and not react):
             return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
@@ -1108,7 +1377,8 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
                 if ctype.startswith("text/") or ctype == "application/javascript":
                     ctype += "; charset=utf-8"
-                return self._send(200, f.read_bytes(), ctype)
+                extra = {"Content-Security-Policy": REACT_CSP, "X-Content-Type-Options": "nosniff"} if path == "/" else None
+                return self._send(200, f.read_bytes(), ctype, extra)
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")), "stt": bool(KEYS.get("stt")), "tavily": bool(KEYS.get("tavily")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})
@@ -1116,24 +1386,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        bad = self._refuse(True, "audio/wav" if path == "/api/stt" else "application/json")   # before the rate limit
+        if bad:
+            return self._send(bad[0], {"error": bad[1]})
+        fn = ROUTES.get(path) or {"/api/tts": api_tts, "/api/stt": api_stt}.get(path)
+        if not fn:   # unknown route: answer without reading the body
+            return self._send(404, {"error": "not found"})
         if not rate_ok(self.client_address[0]):
             return self._send(429, {"error": "Too many requests, slow down a little"})
         try:
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
             return self._send(400, {"error": "Bad Content-Length"})
-        if size < 0 or size > MAX_BODY:
+        if size < 0 or size > (MAX_BODY if path in BIG_ROUTES else SMALL_BODY):
             return self._send(413, {"error": "Request is too large"})
         if path == "/api/stt":   # raw WAV body, not JSON
             t0 = time.time()
             try:
                 words = (parse_qs(urlparse(self.path).query).get("kw") or [""])[0].split(",")[:150]
                 res = api_stt(self.rfile.read(size), [w for w in words if w])
-                print(f"200 {path:<12} {time.time() - t0:5.1f}s  {res['text'][:60]}")
-                return self._send(200, res)
             except ApiError as e:
-                print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
+                log(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
                 return self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
+            except Exception as e:  # keep the server alive; details stay in the server log
+                log(f"500 {path:<12} {scrub(repr(e))}")
+                return self._send(500, {"error": "Internal error (see the server log)"})
+            self._send(200, res)
+            return log(f"200 {path:<12} {time.time() - t0:5.1f}s  {str(res.get('text', ''))[:60]}")
         try:
             req = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
@@ -1142,22 +1421,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Body must be a JSON object"})
         t0 = time.time()
         try:
-            if path == "/api/tts":
-                audio, ctype = api_tts(req)
-                return self._send(200, audio, ctype)
-            fn = ROUTES.get(path)
-            if not fn:
-                return self._send(404, {"error": "not found"})
             res = fn(req)
-            print(f"200 {path:<12} {time.time() - t0:5.1f}s  "
-                  f"{str(req.get('action') or req.get('title') or req.get('idea') or req.get('question') or '')[:60]}")
-            self._send(200, res)
         except ApiError as e:
-            print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
-            self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
-        except Exception as e:  # keep the server alive on anything unexpected
-            print(f"500 {path:<12} {e!r}")
-            self._send(500, {"error": repr(e)})
+            log(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
+            return self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
+        except Exception as e:  # keep the server alive on anything unexpected; details stay in the server log
+            log(f"500 {path:<12} {scrub(repr(e))}")
+            return self._send(500, {"error": "Internal error (see the server log)"})
+        if fn is api_tts:
+            return self._send(200, res[0], res[1])
+        self._send(200, res)   # send first: a failing log line must never turn a finished, paid answer into a 500
+        log(f"200 {path:<12} {time.time() - t0:5.1f}s  "
+            f"{str(req.get('action') or req.get('title') or req.get('idea') or req.get('question') or '')[:60]}")
 
     def log_message(self, *args):
         pass
@@ -3099,12 +3374,21 @@ for _mark, _code in (("/*@@LIVE_CSS@@*/", LIVE_CSS), ("<!--@@LIVE_HTML@@-->", LI
 
 # ----------------------------------------------------------------------------------------------
 def load_dotenv():
+    """KEY=value lines; also `export KEY=value`, quoted values and trailing ` # comments` (as in the README's example)."""
     f = HERE / ".env"
     if f.exists():
         for line in f.read_text(encoding="utf-8").splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+                v = v.strip()
+                if v[:1] in ("'", '"') and v[0] in v[1:]:
+                    v = v[1:v.index(v[0], 1)]
+                else:
+                    v = re.split(r"\s+#", v, 1)[0].strip()
+                os.environ.setdefault(k.strip(), v)
 
 
 def use_gradium():
@@ -3150,8 +3434,15 @@ def main():
     KEYS["stt"] = KEYS.get("gradium") or os.environ.get("GRADIUM_API_KEY", "").strip()   # microphone, even with the browser voice
     KEYS["tavily"] = os.environ.get("TAVILY_API_KEY", "").strip()   # optional: web facts and sources for every level
     if asked and input("Save these keys to .env next to this script for next time? [y/N] ").strip().lower() == "y":
-        with open(HERE / ".env", "a", encoding="utf-8") as f:
-            f.writelines(f"{k}={v}\n" for k, v in asked.items())
+        env = HERE / ".env"
+        # a last line without a newline would swallow the first new key on the next start
+        lead = "\n" if env.exists() and env.read_bytes()[-1:] not in (b"", b"\n") else ""
+        with open(env, "a", encoding="utf-8") as f:
+            f.write(lead + "".join(f"{k}={v}\n" for k, v in asked.items()))
+        try:
+            os.chmod(env, 0o600)   # keys: readable by the owner only
+        except OSError:
+            pass
         print("Saved to .env (keep it out of git).")
 
     url = f"http://localhost:{server.server_address[1]}"

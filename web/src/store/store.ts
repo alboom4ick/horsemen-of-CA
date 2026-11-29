@@ -10,7 +10,7 @@ export type Msg =
   | {id: number; t: "level"; nodeId: string}
   | {id: number; t: "options"; nodeId: string; items: Direction[]; wider?: boolean}
   | {id: number; t: "experiments"; items: ExperimentOption[]}
-  | {id: number; t: "proposal"; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean};
+  | {id: number; t: "proposal"; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean; superseded?: boolean; want?: string};
 type NewMsg = Msg extends infer M ? (M extends {id: number} ? Omit<M, "id"> : never) : never;
 
 export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; widget?: "slider" | "toggle" | "select" | "stepper"; options?: string[]; }
@@ -24,6 +24,7 @@ export interface LiveUi {
   plots: number;
   tip: string;
   presets: {label: string; set: Record<string, number>}[];
+  particles: {label: string; color: string}[];   // legend: one row per swarm, its live count is written by the engine
 }
 
 export interface AppState {

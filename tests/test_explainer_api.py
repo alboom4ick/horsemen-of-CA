@@ -4,7 +4,8 @@ from unittest import mock
 import deepzoom
 from explainer import SpecError, check_lock
 
-EX = Path("docs/explainer-spec/examples")
+ROOT = Path(__file__).resolve().parent.parent   # not the working directory: the suite runs from anywhere
+EX, FX = ROOT / "docs" / "explainer-spec" / "examples", ROOT / "tests" / "fixtures"
 RESP = json.loads((EX / "cellular-respiration.json").read_text())
 SKEL = {k: RESP[k] for k in ("meta", "learning_goals", "scope")} | {
     "objects": [{k: o[k] for k in ("id", "label", "kind")} for o in RESP["objects"]],
@@ -53,7 +54,7 @@ class Api(unittest.TestCase):
         s = json.loads(json.dumps(RESP)); s["objects"].append({"id": "nucleus", "label": "Nucleus", "kind": "organelle"})
         with self.assertRaisesRegex(SpecError, "nucleus"): check_lock(s, SKEL)
     def test_whatif_lock_reports_new_ids(self):
-        sim = json.loads(Path("tests/fixtures/cellular-respiration.simspec.json").read_text())
+        sim = json.loads((FX / "cellular-respiration.simspec.json").read_text())
         ans = {"say": "Adding lactate.", "patch": {"state": [{"id": "n_lactate", "label": "Lactate", "init": 0}]}}
         with fake(ans): r = deepzoom.api_whatif({"spec": sim, "parts": [], "question": "add lactate", "locked": True})
         self.assertEqual(r["needs_approval"], ["n_lactate"])

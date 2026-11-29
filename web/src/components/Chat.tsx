@@ -30,7 +30,8 @@ export function Chat() {
         </button>
       </div>
       {histOpen ? <History /> : <div id="msgs" ref={box}>{messages.map(m => <ErrorBoundary key={m.id} what="message"><Message m={m} /></ErrorBoundary>)}</div>}
-      <div className="qhelp">{QUICK.map(([label, q]) => <button key={q} onClick={() => send(q)}>{label}</button>)}</div>
+      {/* before a topic only the experiments button makes sense: the others need a picture */}
+      <div className="qhelp">{QUICK.filter(([, q]) => topic || q === "experiments").map(([label, q]) => <button key={q} onClick={() => send(q)}>{label}</button>)}</div>
       <Composer />
     </aside>
   );
@@ -44,13 +45,16 @@ function Message({m}: {m: Msg}) {
     case "typing": return <div className="card"><span className="typing"><i /><i /><i /></span></div>;
     case "whatif": return <div className="card"><div className="h"><span className="k">⚡</span>What if</div><div className="n">{m.text}</div></div>;
     case "level": return <LevelRow nodeId={m.nodeId} />;
-    case "proposal": return <ProposalCard nodeId={m.nodeId} skeleton={m.skeleton} built={m.built} />;
+    case "proposal": return <ProposalCard msgId={m.id} nodeId={m.nodeId} skeleton={m.skeleton} built={m.built} />;
     case "options": return <Options nodeId={m.nodeId} items={m.items} wider={m.wider} />;
     case "experiments":
       return (
         <div className="opts">
           {m.items.map(o => (
-            <button key={o.title} className="opt" onClick={() => { msgUser("🧪 " + o.title); goExperiment(o.idea); }}>
+            <button key={o.title} className="opt" onClick={() => {
+              const s = useStore.getState(); if (s.busy || s.live.loading) return toast("Still working…");   // before the bubble
+              msgUser("🧪 " + o.title); goExperiment(o.idea);
+            }}>
               <span className="ic"><Icon name="flask" /></span><div><b>{o.title}</b><span>{o.teaser}</span></div>
             </button>
           ))}
@@ -124,7 +128,8 @@ function Composer() {
   const [g, setG] = useState<"idle" | "listening" | "transcribing">("idle");   // Gradium microphone
   const recording = useRef<Recording | null>(null), level = useRef<HTMLSpanElement>(null);
   const stt = useStore(s => s.stt);
-  const submit = (t = text) => { if (!t.trim()) return; setText(""); send(t); };
+  // refused (still drawing): the text stays in the box, a spoken question included, so nothing is lost
+  const submit = (t = text) => { if (!t.trim()) return; if (send(t)) setText(""); else setText(t); };
   const finish = async () => {
     const r = recording.current; if (!r) return;
     recording.current = null; setG("transcribing");

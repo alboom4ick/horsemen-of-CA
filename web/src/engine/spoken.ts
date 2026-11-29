@@ -5,7 +5,7 @@
 import {clearHighlight, highlightPart, meta, type LabelRef} from "./parts";
 import {currentSvg, stageHooks} from "./stage";
 
-interface Mention { start: number; end: number; ref: LabelRef; }
+export interface Mention { start: number; end: number; ref: LabelRef; }
 
 const HOLD = 95;   // characters (~6 s at 1x) a mention stays lit when nothing new is mentioned
 const LEAD = 4;    // light up as the word starts, not after it
@@ -20,7 +20,7 @@ function forms(w: string): string[] {
   const f = new Set([w]);
   if (w.endsWith("ies")) f.add(w.slice(0, -3) + "y");
   else if (w.endsWith("es")) { f.add(w.slice(0, -2)); f.add(w.slice(0, -1)); }
-  else if (w.endsWith("s") && !w.endsWith("ss")) f.add(w.slice(0, -1));
+  else if (w.endsWith("s") && !w.endsWith("ss")) { f.add(w.slice(0, -1)); f.add(w + "es"); }   // "lens" -> "lenses"
   else { f.add(w + "s"); f.add(w + "es"); if (w.endsWith("y")) f.add(w.slice(0, -1) + "ies"); }
   return [...f];
 }
@@ -30,7 +30,7 @@ function phraseRe(ws: string[]): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "giu");
 }
 
-function findMentions(text: string, labels: LabelRef[]): Mention[] {
+export function findMentions(text: string, labels: LabelRef[]): Mention[] {
   const all: (Mention & {len: number})[] = [];
   const seen = new Set<string>();
   // head nouns that only one label ends with ("nerve" is fine if only "optic nerve" ends with it)
@@ -55,7 +55,7 @@ function findMentions(text: string, labels: LabelRef[]): Mention[] {
   return kept.sort((a, b) => a.start - b.start);
 }
 
-function active(mentions: Mention[], pos: number): Mention | null {
+export function active(mentions: Mention[], pos: number): Mention | null {
   let i = -1;
   for (let k = 0; k < mentions.length && mentions[k].start <= pos + LEAD; k++) i = k;
   if (i < 0) return null;

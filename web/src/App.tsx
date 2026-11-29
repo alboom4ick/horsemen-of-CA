@@ -51,11 +51,16 @@ function Toast() {
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (document.activeElement as HTMLElement | null)?.tagName || "";
+      const el = document.activeElement as HTMLElement | null, tag = el?.tagName || "";
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+      // Space on a focused control presses it (Build it, an option, New chat, the depth radios), never the narrator
+      // only with keyboard focus: a button a mouse just clicked keeps focus in Chrome, and Space must still pause the narrator
+      const control = !!el?.matches(":focus-visible")
+        && (tag === "BUTTON" || tag === "A" || /^(button|radio|checkbox|switch|tab|menuitem|option|link)$/.test(el?.getAttribute("role") || ""));
       if (e.key === "Escape" && useStore.getState().cur && !typing) { if (LIVE.on) stopLive(); else zoomOut(); return; }
       if (typing) return;
-      if (e.code === "Space" && LIVE.on && tag !== "BUTTON") { e.preventDefault(); setPlaying(!LIVE.playing); return; }
+      if (e.code === "Space" && control) return;
+      if (e.code === "Space" && LIVE.on) { e.preventDefault(); setPlaying(!LIVE.playing); return; }
       if (LIVE.on || !hasNarration()) return;
       if (e.code === "Space") { e.preventDefault(); toggleN(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); stepN(-1); }

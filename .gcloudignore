@@ -1,0 +1,23 @@
+# What `gcloud builds submit` uploads: everything except these (the Dockerfile copies only what it needs).
+.git
+.gitignore
+.env
+.env.*
+fonts/
+deepzoom_cache/
+deepzoom_data/
+espresso_history/
+whale_bench/
+tests/
+docs/
+.venv/
+.superpowers/
+.idea/
+.obsidian/
+.claude/
+__pycache__/
+*.pyc
+*.pdf
+web/node_modules/
+web/dist/
+.DS_Store

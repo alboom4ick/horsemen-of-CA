@@ -19,3 +19,6 @@ __pycache__/
 # React app (web/): dependencies and build output
 web/node_modules/
 web/dist/
+
+# brand font (Artific: demo licence, personal use only, not for redistribution)
+fonts/

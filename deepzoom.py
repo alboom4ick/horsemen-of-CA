@@ -1,4 +1,4 @@
-"""DEEP ZOOM — explore any topic by zooming deeper, one picture at a time.
+"""wonderflow — explore any topic by zooming deeper, one picture at a time.
 
 Espresso (F13) draws every level as labelled vector art, Gemini plans the levels and fact-checks
 the pictures, Gradium narrates. Click a label to zoom into it, type "zoom in" for directions,
@@ -29,7 +29,7 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import explainer
 from exprcheck import EXPR_HELP
@@ -48,7 +48,7 @@ LIVE_THINKING = os.environ.get("GEMINI_LIVE_THINKING", "low")   # set to "high" 
 # ----------------------------------------------------------------------------------------------
 # Prompts
 # ----------------------------------------------------------------------------------------------
-SYSTEM_LEVEL = """You are the engine of DEEP ZOOM, an educational explorer for school students, university students and teachers.
+SYSTEM_LEVEL = """You are the engine of WONDERFLOW, an educational explorer for school students, university students and teachers.
 The learner starts from a topic and keeps zooming deeper into it, one picture at a time. Every level is ONE picture drawn by the
 Espresso vector model (it returns labelled vector art: drawings, textbook diagrams, charts/timelines, maps), plus a short spoken narration.
 
@@ -90,13 +90,13 @@ Rules for picture_prompt (Espresso turns words into exactly one picture and reme
 - Choose: "drawing" for a first look at a real object or creature, "diagram" for structure/anatomy/mechanisms,
   "chart" for numbers, timelines and processes, "map" for places, routes and geography."""
 
-SYSTEM_OPTIONS = """You suggest where to go next in DEEP ZOOM, an educational explorer where every level is one labelled picture.
+SYSTEM_OPTIONS = """You suggest where to go next in WONDERFLOW, an educational explorer where every level is one labelled picture.
 Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words, why it is fascinating", "kind": "drawing"|"diagram"|"chart"|"map"}]}
 with exactly 3 options. They must fit this topic and the current depth, go deeper than the current level, take clearly different
 angles (for example structure inside, how it works, history, numbers, where in the world, an even smaller scale), and use
 different picture kinds when that makes sense. Only angles that can be explained with well-established facts."""
 
-SYSTEM_WIDER = """You suggest how to zoom OUT in DEEP ZOOM, an educational explorer where every level is one labelled picture.
+SYSTEM_WIDER = """You suggest how to zoom OUT in WONDERFLOW, an educational explorer where every level is one labelled picture.
 Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words", "kind": "drawing"|"diagram"|"chart"|"map"}]}
 with exactly 2 options: bigger wholes that CONTAIN the current level's subject as a labelled part. Put the most natural physical
 container first (eye -> the human head), then a system or context it belongs to (eye -> eye and brain)."""
@@ -124,7 +124,7 @@ ACTIONS = {
 }
 
 
-SYSTEM_SIM = """You turn a static textbook picture into a running, interactive simulation (PhET style) for DEEP ZOOM LIVE.
+SYSTEM_SIM = """You turn a static textbook picture into a running, interactive simulation (PhET style) for WONDERFLOW LIVE.
 The picture is vector art drawn by the Espresso model. You receive it as a PNG, plus its SVG VIEWBOX and PARTS: every named vector
 part with its geometry in SVG user units (x grows to the RIGHT, y grows DOWN). You write a small mathematical model and bind its
 variables to the parts, so the picture itself starts to move. The learner then grabs the moving parts with the mouse, drags
@@ -146,7 +146,7 @@ Return ONLY a JSON object (a SimSpec):
               {"part": "bob", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"}],
  "attach": [],
  "vectors": [{"label": "Gravity", "at": "bob", "dx": "0", "dy": "g*6", "color": "#B5432F"}],
- "trails": [{"part": "bob", "color": "#D97757"}],
+ "trails": [{"part": "bob", "color": "#0047FF"}],
  "flows": [],
  "plots": [{"title": "Angle vs time", "series": ["theta"]}, {"title": "Phase portrait", "x": "theta", "y": "omega"}],
  "events": [{"when": "abs(theta) > 1.5", "say": "That is a huge swing. The small-angle formula no longer holds."}],
@@ -226,7 +226,7 @@ EXTRAS (optional, use what teaches)
 
 """ + EXPR_HELP
 
-SYSTEM_WHATIF = """You are the lab partner in DEEP ZOOM LIVE. A simulation (SimSpec) is running on a textbook picture. The learner
+SYSTEM_WHATIF = """You are the lab partner in WONDERFLOW LIVE. A simulation (SimSpec) is running on a textbook picture. The learner
 says what to change or asks "what if ...". You change the running experiment and explain the effect.
 
 Return ONLY JSON:
@@ -250,7 +250,7 @@ Rules:
 
 """ + EXPR_HELP
 
-SYSTEM_EXPERIMENT = """You design hands-on virtual experiments (PhET style) for DEEP ZOOM LIVE, for school and university students.
+SYSTEM_EXPERIMENT = """You design hands-on virtual experiments (PhET style) for WONDERFLOW LIVE, for school and university students.
 From the learner's idea you create ONE experiment: a simple textbook diagram that the Espresso vector model will draw, and a model
 brief that the next step turns into a running simulation the learner can grab, drag and tune with sliders.
 
@@ -274,7 +274,7 @@ Rules for picture_prompt (Espresso turns words into exactly one picture and reme
 Any domain works: mechanics, waves, electricity, heat, control engineering, biology (populations, heart, neuron), chemistry.
 Accuracy first: real laws, real constants, SI units. Pick the simplest model that shows the idea."""
 
-SYSTEM_EXPERIMENTS = """You suggest virtual experiments (PhET style) for DEEP ZOOM LIVE: each one becomes a simple textbook diagram
+SYSTEM_EXPERIMENTS = """You suggest virtual experiments (PhET style) for WONDERFLOW LIVE: each one becomes a simple textbook diagram
 that moves, with parts the learner can drag and sliders to tune.
 Return ONLY JSON: {"options": [{"title": "2-4 words", "teaser": "max 12 words: what you will discover", "idea": "one sentence describing the setup to build"}]}
 with exactly 3 options. They must fit the topic and the current level, be clearly different from each other, and be simple
@@ -657,7 +657,7 @@ def validate_spec(spec, part_keys, strict=True):
         except ValueError as err:
             drop(str(err))
 
-    out["trails"] = [{"part": t["part"], "color": color(t.get("color"), "#D97757")}
+    out["trails"] = [{"part": t["part"], "color": color(t.get("color"), "#0047FF")}
                      for t in items("trails", 3) if t.get("part") in keys]
     out["flows"] = []
     for fl in items("flows", 4):
@@ -987,6 +987,10 @@ class Handler(BaseHTTPRequestHandler):
         react = (WEB_DIST / "index.html").is_file()
         if path == "/classic" or (path == "/" and not react):
             return self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+        if path == "/fonts/Artific-Variable.ttf":
+            f = HERE / "fonts" / "Artific-Variable.ttf"
+            if f.is_file():
+                return self._send(200, f.read_bytes(), "font/ttf")
         if path == "/" or (react and path.startswith("/assets/")):
             f = (WEB_DIST / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if WEB_DIST.resolve() in f.parents and f.is_file():   # never serve anything outside web/dist
@@ -1044,17 +1048,20 @@ class Handler(BaseHTTPRequestHandler):
 PAGE = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deep Zoom</title>
+<title>wonderflow</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap" rel="stylesheet">
+<link rel="icon" href="@@FAVICON@@">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:"Artific";src:local("Artific Variable"),local("Artific"),url("/fonts/Artific-Variable.ttf") format("truetype");font-weight:100 900;font-style:normal;font-display:swap}
 :root{
-  --bg:#FAF9F5;--side:#F3F1EA;--panel:#FFFFFF;--text:#141413;--muted:#73726C;--faint:#A3A199;
-  --border:#E6E3D9;--hover:#EAE7DD;--bubble:#F0EEE6;--accent:#D97757;--accent-2:#C6613F;
-  --danger:#B5432F;--ok:#4F7F45;--canvas:#FFFFFF;
-  --shadow:0 1px 2px rgba(20,20,19,.04),0 6px 24px rgba(20,20,19,.06);
-  --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
-  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --bg:#F3F6FC;--side:#EEF2FA;--panel:#FFFFFF;--text:#0B1533;--muted:#5B6685;--faint:#9AA3BC;
+  --border:#DFE5F2;--hover:#E6ECF8;--bubble:#E3EBFF;--accent:#0047FF;--accent-2:#0036C9;
+  --accent-soft:#CCE0FF;--grad:linear-gradient(160deg,#0047FF 0%,#1F5BFF 55%,#3D74FF 100%);
+  --danger:#E5484D;--ok:#12A37A;--canvas:#FFFFFF;
+  --shadow:0 1px 2px rgba(11,21,51,.04),0 8px 28px rgba(0,50,180,.07);
+  --serif:"Artific","Inter",ui-sans-serif,system-ui,sans-serif;
+  --sans:"Artific","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
@@ -1068,21 +1075,21 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 /* ---------- stage ---------- */
 .stage{flex:1;display:flex;flex-direction:column;min-width:0}
 .top{height:56px;flex:none;display:flex;align-items:center;gap:14px;padding:0 20px}
-.brand{display:flex;align-items:center;gap:9px;font:500 18px var(--serif);letter-spacing:-.01em;white-space:nowrap}
-.logo{width:28px;height:28px;border-radius:8px;background:var(--accent);display:grid;place-items:center;color:#fff}
-.logo svg{width:17px;height:17px;stroke-width:2.2}
+.brand{display:flex;align-items:center;gap:9px;font:600 19px var(--serif);letter-spacing:-.035em;white-space:nowrap;color:var(--text)}
+.logo{width:30px;height:30px;border-radius:9px;background:var(--grad);display:grid;place-items:center;color:#fff;box-shadow:0 4px 12px rgba(0,71,255,.28),inset 0 1px 0 rgba(255,255,255,.25)}
+.logo svg{width:20px;height:auto;display:block}
 .crumbs{display:flex;align-items:center;gap:2px;overflow:hidden;min-width:0;color:var(--muted)}
 .crumbs button{border:0;background:transparent;padding:4px 8px;border-radius:7px;white-space:nowrap;color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .crumbs button:hover{background:var(--hover);color:var(--text)}
 .crumbs button.cur{color:var(--text);font-weight:500}
 .crumbs .sep{color:var(--faint)}
 .top .sp{flex:1}
-.tbtn{flex:none;white-space:nowrap;display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 11px;border-radius:9px;color:var(--muted);font-size:13px}
+.tbtn{flex:none;white-space:nowrap;display:flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--panel);padding:6px 12px;border-radius:999px;color:var(--muted);font-size:13px;transition:color .15s,border-color .15s,background .15s}
 .tbtn:hover{color:var(--text);border-color:var(--faint)}
 .tbtn:disabled{opacity:.4;cursor:default}
-.tbtn.on{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.tbtn.on{color:var(--accent-2);background:color-mix(in srgb,var(--accent) 6%,var(--panel));border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 
-#vp{position:relative;flex:1;margin:0 20px 20px;border:1px solid var(--border);border-radius:18px;background:var(--canvas);overflow:hidden;box-shadow:var(--shadow)}
+#vp{position:relative;flex:1;margin:0 20px 20px;border:1px solid var(--border);border-radius:24px;background:var(--canvas);overflow:hidden;box-shadow:var(--shadow)}
 .layer{position:absolute;inset:0;padding:34px 34px 46px;display:flex;align-items:center;justify-content:center;will-change:transform,opacity,filter}
 .layer svg{width:100%;height:100%;display:block}
 .layer:not(.current){pointer-events:none}
@@ -1100,19 +1107,28 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 #status .t{font:12px var(--mono);opacity:.6}
 
 /* start screen */
-#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;background:radial-gradient(1200px 500px at 50% 110%,color-mix(in srgb,var(--accent) 10%,transparent),transparent 70%);transition:opacity .5s,transform .6s;z-index:4}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;color:#fff;background:var(--grad);overflow:hidden;transition:opacity .5s,transform .6s;z-index:4}
+#start::after{content:"";position:absolute;inset:0;background:radial-gradient(60% 55% at 50% 50%,rgba(0,40,190,.32),transparent 75%);pointer-events:none}
+#start>*{position:relative;z-index:1}
 #start.gone{opacity:0;transform:scale(1.6);pointer-events:none}
-#start h1{font:400 44px/1.1 var(--serif);letter-spacing:-.02em;margin:0 0 10px}
-#start h1 .spark{color:var(--accent)}
-#start p{color:var(--muted);margin:0 0 26px;max-width:520px}
-.bigin{display:flex;gap:8px;width:min(560px,100%);background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:8px 8px 8px 18px;box-shadow:var(--shadow)}
-.bigin:focus-within{border-color:var(--faint)}
-.bigin input{flex:1;border:0;outline:0;background:transparent;font-size:17px}
-.go{border:0;background:var(--accent);color:#fff;border-radius:10px;padding:0 18px;font-weight:500;display:flex;align-items:center;gap:6px}
-.go:hover{background:var(--accent-2)}
-.examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px;max-width:620px}
-.chip{border:1px solid var(--border);background:var(--panel);border-radius:999px;padding:6px 13px;font-size:13px;color:var(--muted)}
+#start>.glass{position:absolute;inset:-4%;width:108%;height:108%;z-index:0;pointer-events:none;animation:wfdrift 22s ease-in-out infinite alternate}
+@keyframes wfdrift{from{transform:translate3d(-1.2%,-.8%,0) scale(1)}to{transform:translate3d(1.2%,.8%,0) scale(1.03)}}
+@media (prefers-reduced-motion:reduce){#start>.glass{animation:none}}
+.wordmark{display:block;width:clamp(130px,min(22vw,24vh),250px);height:auto;color:#fff;margin:0 auto clamp(16px,3vh,30px);filter:drop-shadow(0 6px 24px rgba(0,20,120,.25))}
+.wordmark svg{display:block;width:100%;height:auto}
+#start h1{font:600 clamp(30px,3.4vw,44px)/1.08 var(--serif);letter-spacing:-.03em;margin:0 0 12px;text-shadow:0 2px 24px rgba(0,20,120,.35)}
+#start p{color:rgba(255,255,255,.88);margin:0 0 28px;max-width:520px;text-shadow:0 1px 14px rgba(0,20,120,.4)}
+.bigin{display:flex;gap:8px;width:min(580px,100%);background:#fff;color:var(--text);border:1px solid rgba(255,255,255,.6);border-radius:20px;padding:8px 8px 8px 20px;box-shadow:0 18px 50px rgba(0,25,120,.28)}
+.bigin:focus-within{box-shadow:0 0 0 4px rgba(255,255,255,.28),0 18px 50px rgba(0,25,120,.28)}
+.bigin input{flex:1;border:0;outline:0;background:transparent;font-size:17px;min-width:0}
+.bigin input::placeholder{color:var(--faint)}
+.go{border:0;background:var(--grad);color:#fff;border-radius:14px;padding:12px 20px;font-weight:600;display:flex;align-items:center;gap:6px;box-shadow:0 4px 14px rgba(0,71,255,.35)}
+.go:hover{filter:brightness(1.08)}
+.examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px;max-width:640px}
+.chip{border:1px solid var(--border);background:var(--panel);border-radius:999px;padding:6px 14px;font-size:13px;color:var(--muted)}
 .chip:hover{color:var(--text);border-color:var(--faint)}
+#start .chip{background:rgba(8,30,140,.28);border-color:rgba(255,255,255,.34);color:#fff;font-weight:500;backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 18px rgba(0,20,110,.18);transition:background .15s,border-color .15s}
+#start .chip:hover{background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.6)}
 
 /* ---------- chat ---------- */
 aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
@@ -1132,8 +1148,8 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .mini{display:flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--muted);font-size:12.5px;padding:3px 7px;border-radius:7px}
 .mini:hover{background:var(--hover);color:var(--text)}
 .badge{font-size:12px;display:flex;align-items:center;gap:5px;color:var(--faint)}
-.badge.ok{color:var(--ok)}.badge.warn{color:#A0601C}
-.issues{margin:6px 0 0;padding-left:18px;color:#A0601C;font-size:12.5px}
+.badge.ok{color:var(--ok)}.badge.warn{color:#B26B00}
+.issues{margin:6px 0 0;padding-left:18px;color:#B26B00;font-size:12.5px}
 .targets{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .targets button{border:1px solid var(--border);background:var(--bg);border-radius:999px;padding:3px 10px;font-size:12.5px;color:var(--muted)}
 .targets button:hover{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
@@ -1163,22 +1179,22 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .layer svg.hl-on > :not(.hl-layer){opacity:.22}
 .hl-layer{pointer-events:none}
 .zp{cursor:pointer}
-.hl-target{filter:drop-shadow(0 0 5px rgba(217,119,87,.95)) drop-shadow(0 0 14px rgba(217,119,87,.55));animation:hlpulse 1.3s ease-in-out infinite}
-.hl-target,.hl-target *{stroke:#D97757!important;stroke-width:2.5px!important;vector-effect:non-scaling-stroke;stroke-opacity:1!important}
-.hl-leader{stroke:#D97757!important;stroke-width:2px!important;vector-effect:non-scaling-stroke;stroke-dasharray:none!important}
-.hl-label{fill:#C6613F!important;font-weight:700!important}
-@keyframes hlpulse{50%{filter:drop-shadow(0 0 2px rgba(217,119,87,.9)) drop-shadow(0 0 8px rgba(217,119,87,.35))}}
+.hl-target{filter:drop-shadow(0 0 5px rgba(0,71,255,.95)) drop-shadow(0 0 14px rgba(0,71,255,.55));animation:hlpulse 1.3s ease-in-out infinite}
+.hl-target,.hl-target *{stroke:#0047FF!important;stroke-width:2.5px!important;vector-effect:non-scaling-stroke;stroke-opacity:1!important}
+.hl-leader{stroke:#0047FF!important;stroke-width:2px!important;vector-effect:non-scaling-stroke;stroke-dasharray:none!important}
+.hl-label{fill:#0036C9!important;font-weight:700!important}
+@keyframes hlpulse{50%{filter:drop-shadow(0 0 2px rgba(0,71,255,.9)) drop-shadow(0 0 8px rgba(0,71,255,.35))}}
 #tip{position:absolute;transform:translate(-50%,-100%) translateY(4px);background:var(--text);color:#fff;padding:6px 11px 7px;border-radius:9px;font-size:13px;font-weight:500;pointer-events:none;opacity:0;transition:opacity .15s,transform .15s;z-index:6;white-space:nowrap;box-shadow:var(--shadow);text-align:center}
 #tip.show{opacity:1;transform:translate(-50%,-100%)}
 #tip small{display:block;font-weight:400;font-size:11px;opacity:.65}
 /* subtitles */
 #subs{position:absolute;left:50%;bottom:66px;transform:translateX(-50%);max-width:min(860px,86%);text-align:center;pointer-events:none;z-index:3;transition:opacity .4s}
 #subs.off{opacity:0}
-#subs span{display:inline;background:rgba(20,20,19,.82);color:#fff;font:500 19px/1.55 var(--sans);padding:4px 12px;border-radius:8px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-#subs span b{color:#F3B79F;font-weight:500}
+#subs span{display:inline;background:rgba(11,21,51,.82);color:#fff;font:500 19px/1.55 var(--sans);padding:4px 12px;border-radius:8px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+#subs span b{color:#9EC1FF;font-weight:500}
 .stagebtns{position:absolute;right:14px;top:14px;display:flex;gap:6px;z-index:3}
 .stagebtns .tbtn{background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(6px)}
-.kindtag .ok{color:var(--ok)}.kindtag .warn{color:#A0601C}
+.kindtag .ok{color:var(--ok)}.kindtag .warn{color:#B26B00}
 /* chat tabs + compact level rows */
 .tabs{display:flex;background:var(--hover);border-radius:9px;padding:3px;gap:2px}
 .tabs button{border:0;background:transparent;padding:4px 12px;border-radius:7px;font-size:13px;color:var(--muted)}
@@ -1192,48 +1208,48 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .opts.wider .opt{border-style:dashed}.opts.wider .opt .ic{color:#4F7F45}
 .opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
 /* journey map — node editor look (DaVinci Resolve) */
-#journey{flex:none;height:min(38vh,330px);margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#1c1c1e;border:1px solid #2c2c2f;display:flex;flex-direction:column;transition:height .3s ease,margin .3s,opacity .3s;box-shadow:var(--shadow)}
-body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
-.jhead{height:34px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px 0 14px;background:#242426;border-bottom:1px solid #303033;color:#c9c9cc;font-size:12px}
-.jhead b{color:#ececef;font-weight:600;letter-spacing:.02em}
-.jhead .jsub{color:#77777c;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
-.jhead .leg{display:flex;align-items:center;gap:5px;color:#8e8e93}
+#journey{flex:none;height:min(38vh,330px);margin:0 20px 20px;border-radius:14px;overflow:hidden;background:#0A1230;border:1px solid #1C2752;display:flex;flex-direction:column;transition:height .3s ease,margin .3s,opacity .3s;box-shadow:var(--shadow)}
+body.journey-closed #journey,body:has(#start:not(.gone)) #journey{height:0;margin-bottom:0;opacity:0;border:0}
+.jhead{height:34px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px 0 14px;background:#0F1838;border-bottom:1px solid #1F2A55;color:#C3CBE6;font-size:12px}
+.jhead b{color:#EEF2FF;font-weight:600;letter-spacing:.02em}
+.jhead .jsub{color:#7480A8;text-transform:uppercase;letter-spacing:.08em;font-size:10.5px}
+.jhead .leg{display:flex;align-items:center;gap:5px;color:#8C97BD}
 .jhead .leg i{width:14px;height:3px;border-radius:2px;display:inline-block}
 .l-part,.edge.via-part{--c:#E8955E}.l-option,.edge.via-option{--c:#5FB3D9}.l-question,.edge.via-question{--c:#B48BE0}.l-out,.edge.via-out{--c:#7CC77A}
 .jhead .leg i{background:var(--c)}
 .jhead .sp{flex:1}
-#gcount{color:#77777c;font-family:var(--mono);font-size:11px}
-.jhead button{border:1px solid #3a3a3e;background:#2c2c2f;color:#c9c9cc;border-radius:6px;padding:2px 10px;font-size:12px}
-.jhead button:hover{background:#38383c;color:#fff}
-#gview{position:relative;flex:1;overflow:hidden;cursor:grab;background-color:#1c1c1e;background-image:radial-gradient(#323236 1px,transparent 1px);background-size:18px 18px}
+#gcount{color:#7480A8;font-family:var(--mono);font-size:11px}
+.jhead button{border:1px solid #2A3666;background:#1C2752;color:#C3CBE6;border-radius:6px;padding:2px 10px;font-size:12px}
+.jhead button:hover{background:#26315E;color:#fff}
+#gview{position:relative;flex:1;overflow:hidden;cursor:grab;background-color:#0A1230;background-image:radial-gradient(#1F2A57 1px,transparent 1px);background-size:18px 18px}
 #gview.grab{cursor:grabbing}
 #gworld{position:absolute;left:0;top:0;transform-origin:0 0}
-#gempty{position:absolute;inset:0;display:grid;place-items:center;color:#6b6b70;font-size:13px;pointer-events:none}
+#gempty{position:absolute;inset:0;display:grid;place-items:center;color:#6A76A0;font-size:13px;pointer-events:none}
 .gedges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .edge{fill:none;stroke:var(--c,#888);stroke-width:2;opacity:.45}
 .edge.onpath{opacity:1;stroke-width:2.6}
 .edge.pending{stroke-dasharray:6 5;animation:dash 1s linear infinite;opacity:.9}
 @keyframes dash{to{stroke-dashoffset:-22}}
-.gn{position:absolute;width:172px;height:132px;background:#2a2a2d;border:1px solid #3c3c40;border-radius:8px;color:#d8d8dc;cursor:pointer;display:flex;flex-direction:column;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:border-color .15s,box-shadow .15s}
-.gn:hover{border-color:#6a6a70}
-.gn.onpath{border-color:#55555b}
+.gn{position:absolute;width:172px;height:132px;background:#131D45;border:1px solid #27336A;border-radius:8px;color:#D9DFF2;cursor:pointer;display:flex;flex-direction:column;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:border-color .15s,box-shadow .15s}
+.gn:hover{border-color:#5A6AA8}
+.gn.onpath{border-color:#44528A}
 .gn.cur{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent),0 4px 14px rgba(0,0,0,.5)}
 .gn.pending{border-style:dashed;cursor:default}
-.gn .port{position:absolute;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#1c1c1e;border:2px solid #8a8a90}
+.gn .port{position:absolute;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#0A1230;border:2px solid #8794BE}
 .gn .port.in{left:-5.5px}.gn .port.out{right:-5.5px}
 .gn.cur .port{border-color:var(--accent)}
 .gh{display:flex;align-items:center;gap:6px;padding:5px 8px 4px;font-size:11.5px;min-width:0}
-.gh .num{font:600 10.5px var(--mono);color:#1c1c1e;background:#a8a8ae;border-radius:3px;padding:0 4px}
+.gh .num{font:600 10.5px var(--mono);color:#0A1230;background:#AEB8DB;border-radius:3px;padding:0 4px}
 .gn.cur .gh .num{background:var(--accent);color:#fff}
 .gh .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .gh .vok{color:#7cc77a}.gh .vwarn{color:#e3a84f}
-.gthumb{flex:1;margin:0 6px;border-radius:4px;background:#f6f5f1;overflow:hidden;display:grid;place-items:center;min-height:0}
+.gthumb{flex:1;margin:0 6px;border-radius:4px;background:#F7F9FF;overflow:hidden;display:grid;place-items:center;min-height:0}
 .gthumb img{width:100%;height:100%;object-fit:contain;display:block}
-.gn.pending .gthumb{background:#232326}
-.gwait{color:#8a8a90;font-size:11.5px;animation:bl 1.2s infinite}
-.gf{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 5px;font:10.5px var(--mono);color:#8a8a90}
-.gf .via{color:var(--c,#8a8a90)}
-.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-out{--c:#7CC77A}.gf .via-start{--c:#c9c9cc}
+.gn.pending .gthumb{background:#0E1638}
+.gwait{color:#8794BE;font-size:11.5px;animation:bl 1.2s infinite}
+.gf{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 5px;font:10.5px var(--mono);color:#8794BE}
+.gf .via{color:var(--c,#8794BE)}
+.gf .via-part{--c:#E8955E}.gf .via-option{--c:#5FB3D9}.gf .via-question{--c:#B48BE0}.gf .via-out{--c:#7CC77A}.gf .via-start{--c:#C3CBE6}
 @media (max-width:900px){aside{width:330px}}
 /* narrator player */
 #player{position:absolute;left:50%;bottom:14px;transform:translate(-50%,0);width:min(740px,74%);display:flex;align-items:center;gap:6px;padding:6px 14px 6px 7px;border-radius:999px;background:rgba(20,20,19,.86);color:#fff;z-index:4;box-shadow:var(--shadow);backdrop-filter:blur(8px);
@@ -1270,7 +1286,7 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
 <body>
 <section class="stage">
   <div class="top">
-    <div class="brand"><div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M10.5 7.5v6M7.5 10.5h6"/></svg></div>Deep Zoom</div>
+    <div class="brand"><div class="logo"><!--@@MARK@@--></div>wonderflow</div>
     <nav class="crumbs" id="crumbs"></nav>
     <span class="sp"></span>
     <button class="tbtn" id="back" disabled title="Zoom out to the previous level"><svg class="i" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M7.5 10.5h6"/></svg>Zoom out</button>
@@ -1280,7 +1296,9 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
   </div>
   <div id="vp">
     <div id="start">
-      <h1><span class="spark">✻</span> What do you want to explore?</h1>
+      <!--@@GLASS@@-->
+      <div class="wordmark"><!--@@WORDMARK@@--></div>
+      <h1>What do you want to explore?</h1>
       <p>Pick any topic. Click a label to zoom deeper, type “zoom in” for new directions, or ask anything — every answer becomes a new picture.</p>
       <form class="bigin" id="startform"><input id="topic" placeholder="e.g. a volcano, the human eye, a smartphone…" autocomplete="off"><button class="go">Explore <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></form>
       <div class="examples" id="examples"></div>
@@ -2196,11 +2214,11 @@ welcome(); renderTree(); $("topic").focus();
 # ----------------------------------------------------------------------------------------------
 LIVE_CSS = r"""
 /* ---------- live mode ---------- */
-.tbtn.life{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:500}
-.tbtn.life:hover{background:var(--accent-2);color:#fff;border-color:var(--accent-2)}
+.tbtn.life{color:#fff;background:var(--grad);border-color:var(--accent);font-weight:600;box-shadow:0 4px 14px rgba(0,71,255,.3)}
+.tbtn.life:hover{background:var(--grad);filter:brightness(1.08);color:#fff;border-color:var(--accent-2)}
 .tbtn.life.on{background:var(--panel);color:var(--accent-2)}
-.labline{margin-top:22px;font-size:13px;color:var(--muted)}
-.labline b{color:var(--text);font-weight:500}
+.labline{margin-top:26px;font-size:13px;color:rgba(255,255,255,.85);text-shadow:0 1px 12px rgba(0,20,120,.4)}
+.labline b{color:#fff;font-weight:600}
 .examples.labs{margin-top:10px}
 .chip.lab{border-color:color-mix(in srgb,var(--accent) 40%,var(--border));color:var(--accent-2)}
 .chip.lab:hover{background:color-mix(in srgb,var(--accent) 8%,var(--panel));color:var(--accent-2);border-color:var(--accent)}
@@ -2280,7 +2298,7 @@ LIVE_JS = r"""
    ==================================================================================================== */
 const LSHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
 const SVGNS = "http://www.w3.org/2000/svg";
-const PALETTE = ["#D97757", "#3E7CB1", "#4F7F45", "#8E5BB5"];
+const PALETTE = ["#0047FF", "#FF7A45", "#12A37A", "#8E5BB5"];
 const TF = ["translateX", "translateY", "rotate", "scale", "scaleX", "scaleY"];
 const LIVE = {on: false, node: null, svg: null, idx: null, c: null, env: null, playing: true, speed: 1, drag: null, raf: 0, last: 0, tick: 0, lastSay: 0, loading: false};
 const PLAY_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>', PAUSE_ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>';
@@ -2770,7 +2788,7 @@ function drawPlot(pl) {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const L = 46, R = 8, T = 20, B = 8, C = LIVE.c, d = pl.data;
-  g.font = "11px ui-sans-serif,system-ui,sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#73726C"; g.textAlign = "left"; g.fillText(pl.title, 8, 13);
+  g.font = "11px ui-sans-serif,system-ui,sans-serif"; g.textBaseline = "alphabetic"; g.fillStyle = "#5B6685"; g.textAlign = "left"; g.fillText(pl.title, 8, 13);
   if (!pl.xy && pl.series.length > 1) { let x = W - 8; g.textAlign = "right"; pl.series.slice().reverse().forEach((id, j) => { const i = pl.series.length - 1 - j, name = C.meta[id]?.label || id; g.fillStyle = PALETTE[i % 4]; g.fillText(name, x, 13); x -= g.measureText(name).width + 12; }); }
   if (d.length < 2) return;
   let xa, xb, lo = Infinity, hi = -Infinity;
@@ -2781,10 +2799,10 @@ function drawPlot(pl) {
   pl.lo = pl.lo === undefined ? lo : Math.min(lo, pl.lo + (lo - pl.lo) * .08); pl.hi = pl.hi === undefined ? hi : Math.max(hi, pl.hi + (hi - pl.hi) * .08);
   if (xb - xa < 1e-12) { xa -= 1; xb += 1; } else if (pl.xy) { const px = (xb - xa) * .08; xa -= px; xb += px; }
   const X = v => L + (v - xa) / (xb - xa) * (W - L - R), Y = v => T + (pl.hi - v) / (pl.hi - pl.lo) * (H - T - B);
-  g.strokeStyle = "#E6E3D9"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
+  g.strokeStyle = "#DFE5F2"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, T); g.lineTo(L, H - B); g.lineTo(W - R, H - B); g.stroke();
   if (pl.lo < 0 && pl.hi > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(W - R, Y(0)); g.stroke(); g.setLineDash([]); }
   if (pl.xy && xa < 0 && xb > 0) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(0), T); g.lineTo(X(0), H - B); g.stroke(); g.setLineDash([]); }
-  g.fillStyle = "#A3A199"; g.textAlign = "right"; g.font = "10px ui-monospace,Menlo,monospace"; g.fillText(fmt(pl.hi), L - 4, T + 8); g.fillText(fmt(pl.lo), L - 4, H - B);
+  g.fillStyle = "#9AA3BC"; g.textAlign = "right"; g.font = "10px ui-monospace,Menlo,monospace"; g.fillText(fmt(pl.hi), L - 4, T + 8); g.fillText(fmt(pl.lo), L - 4, H - B);
   const n = pl.xy ? 1 : pl.series.length; g.lineWidth = 1.8; g.lineJoin = "round";
   for (let j = 0; j < n; j++) { g.strokeStyle = PALETTE[j % 4]; g.beginPath(); d.forEach((q, i) => { const x = X(q[0]), y = Y(q[j + 1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
   if (pl.xy) { const q = d[d.length - 1]; g.fillStyle = PALETTE[0]; g.beginPath(); g.arc(X(q[0]), Y(q[1]), 3.5, 0, 7); g.fill(); }
@@ -2921,7 +2939,39 @@ async function askExperiments() {
 LABS.forEach(x => { const b = el("button", "chip lab"); b.textContent = "🧪 " + x; b.onclick = () => goExperiment(x); $("labs").appendChild(b); });
 """
 
-for _mark, _code in (("/*@@LIVE_CSS@@*/", LIVE_CSS), ("<!--@@LIVE_HTML@@-->", LIVE_HTML), ("/*@@LIVE_JS@@*/", LIVE_JS)):
+# Brand (wonderflow): the logotype pattern mark and the stacked "wonder / flow" wordmark, drawn inline.
+BRAND_MARK_D = "M264.125 6.94198C134.4 23.1109 25.8179 128.556 5.77357 257.818C1.3154 286.586 -0.847574 400.676 0.306958 546.134L2.22655 786.845L250.868 788.654C387.618 789.644 500.039 791.192 500.692 792.093C501.339 792.987 503.69 941.278 505.909 1121.63C509.81 1438.85 510.409 1450.16 524.284 1468.52C558.308 1513.55 566.355 1515.86 689.535 1515.86C865.712 1515.86 851.399 1525.33 1110.4 1237.32C1200.54 1137.08 1320.81 1003.41 1377.67 940.267C1501.7 802.546 1512.88 795.504 1614.05 791.419H1681.86V1106.07C1681.86 1450.37 1681.26 1451.09 1725.74 1489.71C1757.16 1516.98 1785.75 1521.56 1902.16 1517.91C1993.83 1515.04 2016.22 1509.31 2066.46 1475.83C2085.8 1462.95 2250.22 1285.13 2436.48 1075.66C2613.52 876.568 2642.15 845.634 2666.04 827.615C2708.56 795.538 2742.02 790.284 2903.57 790.284H3052V398.579V6.88006L3026.09 2.07269C3011.85 -0.568257 2924.9 -0.705801 2832.89 1.77696C2696.35 5.4564 2656.26 8.84699 2614.82 20.2017C2515.63 47.3814 2432.38 100.86 2356.3 186.278C2331.63 213.981 2234.69 321.757 2140.87 425.779C2047.06 529.8 1936.12 632.916 1936.12 632.916C1881.52 696.815 1782.71 674.509 1782.71 674.509L1780.72 340.381L1778.72 6.25419L1735.51 5.49766C1605.47 3.22123 1474.26 8.5169 1439.01 17.4645C1384.95 31.185 1302.84 70.6822 1259.29 103.907C1239.13 119.292 1178.08 181.471 1123.62 242.082C1069.17 302.7 983.871 397.458 934.073 452.649C884.275 507.848 816.123 584.256 782.621 622.44C749.119 660.623 714.747 695.471 706.241 699.88C667.529 719.935 625.576 707.019 607.57 669.495C598.264 650.108 596.811 602.756 597.096 329.178C597.277 154.388 595.621 9.59667 593.417 7.41652C587.136 1.1993 313.324 0.807288 264.125 6.94198Z"
+BRAND_WORDMARK_D = ['M642.548 570.067V785.552H587.806V570.067H540.031V521.297H587.806V473.522C587.806 441.174 605.224 423.756 637.571 423.756H828.174V785.552H773.929V467.053H658.97C648.52 467.053 642.548 473.024 642.548 483.475V521.297H716.201V570.067H642.548Z', 'M987.019 790.529C911.873 790.529 857.131 731.806 857.131 653.176C857.131 575.044 911.873 516.818 987.019 516.818C1061.17 516.818 1116.41 575.044 1116.41 653.176C1116.41 731.806 1061.17 790.529 987.019 790.529ZM987.019 743.252C1028.82 743.252 1062.17 708.913 1062.17 653.176C1062.17 597.438 1028.82 564.096 987.019 564.096C945.216 564.096 911.873 597.438 911.873 653.176C911.873 708.913 945.216 743.252 987.019 743.252Z', 'M1429.59 785.552H1374.85L1318.61 593.457L1262.88 785.552H1207.64L1131.49 521.297H1185.24L1234.51 710.904L1290.25 521.297H1347.48L1402.22 711.402L1451.99 521.297H1676.61V785.552Z', 'M298.096 357.317H243.354L187.119 165.222L131.381 357.317H76.1414L0 93.0617H53.7469L103.015 282.669L158.752 93.0617H215.983L270.725 283.166L320.491 93.0617H374.735L298.096 357.317Z', 'M519.39 362.294C444.244 362.294 389.501 303.57 389.501 224.941C389.501 146.809 444.244 88.5828 519.39 88.5828C593.54 88.5828 648.78 146.809 648.78 224.941C648.78 303.57 593.54 362.294 519.39 362.294ZM519.39 315.016C561.193 315.016 594.536 280.678 594.536 224.941C594.536 169.203 561.193 135.86 519.39 135.86C477.587 135.86 444.244 169.203 444.244 224.941C444.244 280.678 477.587 315.016 519.39 315.016Z', 'M745.827 204.039V357.317H691.085V93.0617H745.827V128.893C748.315 124.414 750.804 119.935 753.79 116.452C769.217 97.5406 791.612 88.0852 821.471 88.0852C885.669 88.0852 912.542 126.405 912.542 201.551V357.317H858.297V204.039C858.297 155.766 838.391 135.86 802.062 135.86C766.729 135.86 745.827 155.766 745.827 204.039Z', 'M954.734 224.941C954.734 145.813 1001.02 88.0852 1071.68 88.0852C1089.1 88.0852 1104.53 92.5641 1118.96 102.02C1133.39 110.48 1144.34 123.419 1152.3 140.837V0H1207.05V357.317H1152.3V310.537C1150.31 315.016 1147.82 319.495 1145.34 323.477C1129.91 349.355 1105.52 362.294 1071.19 362.294C1001.51 362.294 954.734 305.063 954.734 224.941ZM1009.97 223.448C1009.97 278.687 1038.84 311.035 1082.13 311.035C1110 311.035 1129.91 297.598 1143.35 272.218C1148.32 262.762 1151.31 250.819 1152.3 236.884V211.504C1151.31 197.57 1148.32 185.626 1143.84 175.673C1131.4 149.795 1109.5 135.362 1082.13 135.362C1038.84 135.362 1009.97 166.217 1009.97 223.448Z', 'M1367.4 362.294C1291.26 362.294 1240 306.059 1240 223.448C1240 145.813 1293.75 88.0852 1365.91 88.0852C1405.72 88.0852 1438.07 103.512 1460.46 130.884C1482.36 158.255 1489.33 190.105 1489.33 218.471C1489.33 224.941 1488.83 231.908 1488.33 238.875H1295.24C1296.73 252.312 1299.22 263.758 1303.7 273.213C1315.64 298.594 1337.54 313.026 1368.89 313.026C1406.71 313.026 1429.61 295.608 1437.57 263.758H1488.33C1474.89 327.955 1430.6 362.294 1367.4 362.294ZM1296.23 201.551H1434.09C1432.1 162.236 1407.21 132.377 1365.91 132.377C1336.05 132.377 1316.14 148.302 1303.7 174.18C1300.22 181.645 1297.73 191.1 1296.23 201.551Z', 'M1589.52 357.317H1534.78V93.0617H1589.52V131.879C1601.47 102.02 1623.36 93.0617 1646.75 93.0617H1676.61V149.297H1633.81C1608.43 149.297 1589.52 161.241 1589.52 194.584V357.317Z']
+BRAND_MARK = f'<svg viewBox="0 0 3052 1519" aria-hidden="true"><path d="{BRAND_MARK_D}" fill="currentColor" fill-rule="evenodd"/></svg>'
+BRAND_WORDMARK = ('<svg viewBox="0 0 1677 791" role="img" aria-label="wonderflow">'
+                  + "".join(f'<path d="{d}" fill="currentColor"/>' for d in BRAND_WORDMARK_D) + "</svg>")
+BRAND_FAVICON = "data:image/svg+xml," + quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0047FF"/>'
+    f'<g transform="translate(9 20.5) scale(.01507)"><path d="{BRAND_MARK_D}" fill="#fff" fill-rule="evenodd"/></g></svg>')
+
+BRAND_GLASS = (
+    '<svg class="glass" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>'
+    f'<path id="wfMark" d="{BRAND_MARK_D}" fill-rule="evenodd"/>'
+    '<clipPath id="wfClip"><use href="#wfMark" transform="translate(-268 -32) scale(.7)"/></clipPath>'
+    '<radialGradient id="wfB1"><stop offset="0" stop-color="#A9CCFF" stop-opacity=".72"/><stop offset="1" stop-color="#A9CCFF" stop-opacity="0"/></radialGradient>'
+    '<radialGradient id="wfB2"><stop offset="0" stop-color="#001C9E" stop-opacity=".8"/><stop offset="1" stop-color="#001C9E" stop-opacity="0"/></radialGradient>'
+    '<radialGradient id="wfB3"><stop offset="0" stop-color="#6FE3FF" stop-opacity=".55"/><stop offset="1" stop-color="#6FE3FF" stop-opacity="0"/></radialGradient>'
+    '<linearGradient id="wfTint" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>'
+    '<linearGradient id="wfRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/></linearGradient>'
+    '<filter id="wfSoft2" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="14"/></filter>'
+    '<g id="wfBlobs"><circle cx="1300" cy="150" r="560" fill="url(#wfB1)"/><circle cx="220" cy="930" r="640" fill="url(#wfB2)"/>'
+    '<circle cx="980" cy="820" r="420" fill="url(#wfB3)"/><circle cx="420" cy="140" r="380" fill="url(#wfB1)" opacity=".55"/></g>'
+    '</defs>'
+    '<use href="#wfBlobs"/>'
+    '<g clip-path="url(#wfClip)"><rect width="1600" height="1000" fill="#3B73FF" opacity=".42"/>'
+    '<use href="#wfBlobs" transform="translate(800 500) scale(1.22) translate(-740 -560)"/>'
+    '<rect width="1600" height="1000" fill="url(#wfTint)"/>'
+    '<use href="#wfMark" transform="translate(-268 -32) scale(.7)" fill="none" stroke="url(#wfRim)" stroke-width="70" opacity=".5" filter="url(#wfSoft2)"/></g>'
+    '<use href="#wfMark" transform="translate(-268 -32) scale(.7)" fill="none" stroke="url(#wfRim)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>'
+    '</svg>')
+
+for _mark, _code in (("/*@@LIVE_CSS@@*/", LIVE_CSS), ("<!--@@LIVE_HTML@@-->", LIVE_HTML), ("/*@@LIVE_JS@@*/", LIVE_JS),
+                     ("@@FAVICON@@", BRAND_FAVICON), ("<!--@@MARK@@-->", BRAND_MARK), ("<!--@@WORDMARK@@-->", BRAND_WORDMARK), ("<!--@@GLASS@@-->", BRAND_GLASS)):
     assert _mark in PAGE, _mark
     PAGE = PAGE.replace(_mark, _code)
 
@@ -2978,7 +3028,7 @@ def main():
         print("Saved to .env (keep it out of git).")
 
     url = f"http://localhost:{server.server_address[1]}"
-    print(f"Deep Zoom → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}   "
+    print(f"wonderflow → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}   "
           f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
     if (WEB_DIST / "index.html").is_file():
         print(f"UI: React app from web/dist (classic page: {url}/classic)")

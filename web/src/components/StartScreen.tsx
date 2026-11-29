@@ -4,6 +4,7 @@ import {goExperiment, LABS} from "../live/liveController";
 import {useStore} from "../store/store";
 import {openSession} from "../app/sessions";
 import {ago} from "./History";
+import {Glass, Wordmark} from "./Brand";
 import {DepthSwitch} from "./DepthSwitch";
 import {Icon} from "./Icon";
 
@@ -17,7 +18,9 @@ export function StartScreen() {
   useEffect(() => { if (!started) { setTopic(""); input.current?.focus(); } }, [started]);
   return (
     <div id="start" className={started ? "gone" : ""}>
-      <h1><span className="spark">✻</span> What do you want to explore?</h1>
+      <Glass />
+      <div className="wordmark"><Wordmark /></div>
+      <h1>What do you want to explore?</h1>
       <p>Pick any topic. Click a label to zoom deeper, type “zoom in” for new directions, or ask anything — every answer becomes a new picture.</p>
       <form className="bigin" onSubmit={e => { e.preventDefault(); startTopic(topic); }}>
         <input ref={input} value={topic} onChange={e => setTopic(e.target.value)} placeholder="e.g. a volcano, the human eye, a smartphone…" autoComplete="off" />

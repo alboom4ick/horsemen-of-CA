@@ -2,7 +2,8 @@ import {navigate, restart, zoomOut} from "../app/controller";
 import {voiceChanged} from "../engine/narrator";
 import {chain, useStore} from "../store/store";
 import {DepthSwitch} from "./DepthSwitch";
-import {Icon, Logo} from "./Icon";
+import {Mark} from "./Brand";
+import {Icon} from "./Icon";
 
 export function TopBar() {
   const cur = useStore(s => s.cur);
@@ -12,7 +13,7 @@ export function TopBar() {
   const crumbs = chain(cur ? nodes[cur] ?? null : null);
   return (
     <div className="top">
-      <div className="brand"><div className="logo"><Logo /></div>Deep Zoom</div>
+      <div className="brand"><div className="logo"><Mark /></div>wonderflow</div>
       <nav className="crumbs">
         {crumbs.map((n, i) => (
           <span key={n.id} style={{display: "contents"}}>

@@ -4,7 +4,7 @@ import {Component, type ReactNode} from "react";
 export class ErrorBoundary extends Component<{children: ReactNode; what?: string}, {failed: boolean}> {
   state = {failed: false};
   static getDerivedStateFromError() { return {failed: true}; }
-  componentDidCatch(err: unknown) { console.error("Deep Zoom render error:", err); }
+  componentDidCatch(err: unknown) { console.error("wonderflow render error:", err); }
   render() {
     if (!this.state.failed) return this.props.children;
     return (

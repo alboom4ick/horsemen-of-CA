@@ -1,4 +1,4 @@
-# Deep Zoom LIVE
+# wonderflow
 
 *Every textbook picture is frozen. We unfroze them.*
 
@@ -75,7 +75,7 @@ browser: RK4 integrator â†’ bindings move/rotate/scale/recolour the SVG parts â†
 ### Pictures you can trust
 
 Espresso answers either from its library of exact textbook diagrams (seconds, correct) or with a freshly generated
-illustration (slower, sometimes wrong). Deep Zoom plays to that:
+illustration (slower, sometimes wrong). wonderflow plays to that:
 
 - the planner asks for short, plain, textbook-style pictures, and every request is sent together with a plain
   "labelled diagram of <subject>"; a library diagram always wins and is on screen in 2-3 seconds;
@@ -118,6 +118,11 @@ It is not part of `discover`.
 Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
 
 ## Frontend: React + TypeScript (`web/`)
+
+**Brand.** wonderflow is blue (`#0047FF`) and white; the logo, wordmark and the liquid-glass start-screen background
+live in `web/src/components/Brand.tsx`. The brand font is **Artific**: its licence is a personal-use demo, so it is
+not in the repository. Put `Artific-Variable.ttf` into `fonts/` (git-ignored) and the server serves it at
+`/fonts/Artific-Variable.ttf`; without it the pages fall back to Inter.
 
 The interface lives in `web/` (Vite + React 19 + TypeScript + zustand). The Python server stays the API and keeps the
 keys; it serves the built app at `/`. The original single-page UI is still at `/classic` (and at `/` if `web/dist`

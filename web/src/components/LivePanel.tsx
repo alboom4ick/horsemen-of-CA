@@ -1,8 +1,60 @@
 import {msgUser, useStore} from "../store/store";
 import {bringToLife, whatIf} from "../live/liveController";
-import {liveDom, registerPlot, resetAll, restartRun, setParam, setPlaying, setSpeed, stepOnce} from "../live/engine";
+import {applyPreset, LIVE, liveDom, registerPlot, resetAll, restartRun, setParam, setPlaying, setSpeed, stepOnce} from "../live/engine";
 import {fmt} from "../lib/util";
 import {Icon} from "./Icon";
+import type {LiveParamUi} from "../store/store";
+
+/** Toggle / select / stepper. They register a `show` callback in liveDom (like sliders register their input),
+    so setParam, presets and drags redraw them through syncParam. */
+function WidgetParam({p}: {p: LiveParamUi}) {
+  const opts = p.options, w = p.widget;
+  const label = (v: number) => opts?.[Math.round(v)] ?? fmt(v);
+  const bind = (show: (v: number) => void) => (el: HTMLElement | null) => {
+    if (!el) return;
+    const input = el as unknown as HTMLInputElement, output = el as unknown as HTMLOutputElement;
+    liveDom.params.set(p.id, {input, output, show});
+  };
+  if (w === "toggle") {
+    return (
+      <label className="lv-p lv-w">
+        <span>{p.label}</span>
+        <input type="checkbox" defaultChecked={p.value >= 0.5} ref={bind(v => { const el = document.getElementById("lvw-" + p.id) as HTMLInputElement | null; if (el) el.checked = v >= 0.5; })}
+          id={"lvw-" + p.id} onChange={e => setParam(p.id, e.target.checked ? 1 : 0)} />
+      </label>
+    );
+  }
+  if (w === "select") {
+    return (
+      <label className="lv-p lv-w">
+        <span>{p.label}</span>
+        <select id={"lvw-" + p.id} defaultValue={String(Math.round(p.value))} ref={bind(v => { const el = document.getElementById("lvw-" + p.id) as HTMLSelectElement | null; if (el) el.value = String(Math.round(v)); })}
+          onChange={e => setParam(p.id, parseInt(e.target.value, 10))}>
+          {(opts || []).map((o, i) => <option key={i} value={i}>{o}</option>)}
+        </select>
+      </label>
+    );
+  }
+  // stepper
+  const step = (d: number) => setParam(p.id, Math.round((LIVE.env?.[p.id] ?? p.value) + d));
+  const show = (v: number) => {
+    const r = document.getElementById("lvw-" + p.id); if (!r) return;
+    const t = r.querySelector("span"), [a, b] = r.querySelectorAll("button");
+    if (t) t.textContent = label(v);
+    if (a) (a as HTMLButtonElement).disabled = Math.round(v) <= p.min;
+    if (b) (b as HTMLButtonElement).disabled = Math.round(v) >= p.max;
+  };
+  return (
+    <div className="lv-p lv-w">
+      <span>{p.label}</span>
+      <div className="lv-step" id={"lvw-" + p.id} ref={bind(show)}>
+        <button type="button" aria-label="previous" disabled={Math.round(p.value) <= p.min} onClick={() => step(-1)}>◀</button>
+        <span>{label(p.value)}</span>
+        <button type="button" aria-label="next" disabled={Math.round(p.value) >= p.max} onClick={() => step(1)}>▶</button>
+      </div>
+    </div>
+  );
+}
 
 const SPEEDS: [string, number][] = [["slow", 0.25], ["1×", 1], ["fast", 2]];
 
@@ -18,7 +70,7 @@ export function LivePanel() {
         <div className="lv-h"><span className="bolt">⚡</span><span>{ui.title}</span></div>
         <div className="lv-x">{ui.explain}</div>
         <div>
-          {ui.params.map(p => (
+          {ui.params.map(p => p.widget && p.widget !== "slider" ? <WidgetParam key={p.id + ":" + p.min + ":" + p.max} p={p} /> : (
             <label key={p.id + ":" + p.min + ":" + p.max} className="lv-p">
               <span>{p.label}</span>
               <output ref={o => { const r = liveDom.params.get(p.id); if (o) liveDom.params.set(p.id, {input: r?.input as HTMLInputElement, output: o}); }}>
@@ -30,6 +82,11 @@ export function LivePanel() {
             </label>
           ))}
         </div>
+        {ui.presets.length > 0 && (
+          <div className="lv-presets">
+            {ui.presets.map(pr => <button key={pr.label} className="mini" onClick={() => applyPreset(pr.set)}>{pr.label}</button>)}
+          </div>
+        )}
         <div className="lv-read">
           {ui.readouts.map((r, i) => (
             <div key={r.id}><small>{r.label}</small><b ref={b => { liveDom.readouts[i] = b; }} /></div>

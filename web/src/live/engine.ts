@@ -9,6 +9,7 @@ import {fmt} from "../lib/util";
 import {toast, useStore} from "../store/store";
 import type {Env} from "./expr";
 import {mapPt, mixColors, svgEl, unmapPt, type P2} from "./geom";
+import {drawnCount, layoutParticles, moveParticles, mulberry32, type Box} from "./particles";
 import type {Part, PartIndex} from "./indexParts";
 import {compileSpec, derive, onCarrier, paramLimits, partMatrix, riderPos, stepSim, type Compiled, type Plot} from "./model";
 
@@ -24,10 +25,14 @@ export const LIVE = {
 
 /** DOM the panel registers, so the engine can update numbers 60 times a second without re-rendering React. */
 export const liveDom = {
-  params: new Map<string, {input: HTMLInputElement; output: HTMLOutputElement}>(),
+  params: new Map<string, {input: HTMLInputElement; output: HTMLOutputElement; show?: (v: number, text: string) => void}>(),
   readouts: [] as (HTMLElement | null)[],
   time: null as HTMLElement | null,
 };
+
+/** One group of particles: dots in the overlay, laid out once for `max` and shown up to the current count. */
+interface Swarm { spec: NonNullable<SimSpec["particles"]>[number]; box: Box; pts: P2[]; els: SVGCircleElement[]; rnd: () => number; r: number; }
+let swarms: Swarm[] = [];
 
 const set = useStore.setState;
 function setLive(p: Partial<ReturnType<typeof useStore.getState>["live"]>) { set(s => ({live: {...s.live, ...p}})); }
@@ -76,6 +81,10 @@ export function loadSpec(spec: SimSpec, opts: {keep?: boolean; state?: Env | nul
     v.text = svgEl("text", {fill: v.color, "font-size": 12 * u, "font-weight": 600, "text-anchor": "middle", "paint-order": "stroke", stroke: "#fff", "stroke-width": 3 * u}, v.g);
     v.text.textContent = v.label;
   });
+  swarms = (spec.particles || []).map((sp, gi) => {
+    const part = sp.part ? LIVE.idx!.byKey.get(sp.part) : null, box = (part ? part.bbox : LIVE.vb0) as Box, seed = gi + 1;
+    return {spec: sp, box, pts: layoutParticles(sp.max, box, seed), els: [], rnd: mulberry32(seed), r: 0.012 * Math.min(box[2], box[3])};
+  });
   C.parts.forEach(P => { if (P.moves) P.els.forEach(e => e.classList.add("lv-grab")); });
   render(0);
 }
@@ -85,21 +94,28 @@ function buildUi(C: Compiled, spec: SimSpec) {
   const grab = C.parts.filter(P => P.moves).map(P => P.label || P.name || P.key).slice(0, 3);
   setLive({ui: {
     title: spec.title || "", explain: spec.explain || "",
-    params: spec.params.map(p => ({id: p.id, label: p.label, unit: p.unit, min: C.lim[p.id][0], max: C.lim[p.id][1], value: env[p.id]})),
+    params: spec.params.map(p => ({id: p.id, label: p.label, unit: p.unit, min: C.lim[p.id][0], max: C.lim[p.id][1], value: env[p.id], widget: p.widget, options: p.options})),
     readouts: C.readouts.map(id => ({id, label: C.meta[id]?.label || id})),
     challenge: spec.challenge ? {goal: spec.challenge.goal, solved: LIVE.solved, solvedIn: LIVE.solvedIn} : null,
     whatIf: spec.what_if || [], plots: C.plots.length,
     tip: grab.length ? "Grab and drag: " + grab.join(", ") : "",
+    presets: spec.presets || [],
   }});
 }
 
 /** Slider moved by the learner. */
 export function setParam(id: string, value: number) {
   const C = LIVE.c, env = LIVE.env; if (!C || !env) return;
+  const lim = C.lim[id]; if (lim && Number.isFinite(value)) value = Math.min(Math.max(value, lim[0]), lim[1]);
   env[id] = value; derive(C, env); syncParam(id, true);
+}
+/** A preset button: every entry goes through setParam (clamped), and the controls are redrawn from the new values. */
+export function applyPreset(values: Record<string, number>) {
+  for (const id in values) if (LIVE.c?.lim[id]) { setParam(id, values[id]); syncParam(id); }
 }
 export function syncParam(id: string, outputOnly = false) {
   const r = liveDom.params.get(id), env = LIVE.env, C = LIVE.c; if (!r || !env || !C) return;
+  if (r.show) { r.show(env[id], fmt(env[id])); return; }   // toggle / select / stepper draw themselves
   if (!outputOnly) r.input.value = String(env[id]);
   const unit = C.meta[id]?.unit; r.output.textContent = fmt(env[id]) + (unit ? " " + unit : "");
 }
@@ -107,7 +123,7 @@ export function registerPlot(i: number, cv: HTMLCanvasElement | null) { const pl
 
 export function clearVisuals() {
   if (!LIVE.idx) return;
-  LIVE.ov?.remove(); LIVE.ov = null;
+  LIVE.ov?.remove(); LIVE.ov = null; swarms.forEach(s => s.els.forEach(c => c.remove())); swarms = [];
   LIVE.idx.list.forEach(P => {
     P.els.forEach(e => { e.removeAttribute("transform"); e.classList.remove("lv-grab"); (e as SVGElement).style.opacity = ""; });
     P.followers.forEach(f => { if (f.t0) f.el.setAttribute("transform", f.t0); else f.el.removeAttribute("transform"); });
@@ -195,8 +211,20 @@ export function render(dt: number) {
     C.readouts.forEach((id, i) => { const cell = liveDom.readouts[i]; if (cell) cell.textContent = fmt(env[id]) + (C.meta[id]?.unit ? " " + C.meta[id].unit : ""); });
     if (liveDom.time) liveDom.time.textContent = "t = " + fmt(Math.round(env.t * 100) / 100) + " s";
   }
+  drawParticles(dt);
   C.plots.forEach(drawPlot);
   camera();
+}
+
+function drawParticles(dt: number) {
+  const env = LIVE.env!; if (!LIVE.ov) return;
+  for (const s of swarms) {
+    const n = drawnCount(env[s.spec.count_from], s.spec.max);
+    while (s.els.length < n) s.els.push(svgEl("circle", {r: s.r, fill: s.spec.color, "fill-opacity": 0.85}, LIVE.ov));
+    while (s.els.length > n) s.els.pop()!.remove();
+    moveParticles(s.pts.slice(0, n), s.box, s.spec.motion, dt, s.rnd);
+    s.els.forEach((c, i) => { c.setAttribute("cx", s.pts[i][0].toFixed(1)); c.setAttribute("cy", s.pts[i][1].toFixed(1)); });
+  }
 }
 
 /** Follow the action: the viewBox grows (up to 2.5x) to keep every moving part in the picture, and eases back afterwards. */

@@ -51,3 +51,114 @@ class CompilePhysics(unittest.TestCase):
             sim = compile_to_simspec(load("pendulum")); sim[key] = bad
             with self.assertRaises(ValueError): deepzoom.validate_spec(sim, keys, strict=True)
             self.assertEqual(deepzoom.validate_spec(sim, keys, strict=False)[key], [])
+
+
+from tests.simrun import run, compile_expr   # helper: run(sim, seconds, h=0.01, set_params={}) -> env dict
+
+class SimRunEvaluator(unittest.TestCase):
+    def test_precedence_matches_browser(self):
+        for src, want in (("1 + 2 * 3", 7), ("-2^2", -4), ("2^3^2", 512), ("(1 < 2) == 1", 1), ("0 || 1 && 0", 0),
+                          ("1 ? 2 : 3 ? 4 : 5", 2), ("!0 + 1", 2), ("-7 % 3", -1), ("round(-2.5)", -2),
+                          ("clamp(5, 0, 1) + step(0) + min(3, 1, 2)", 2), ("x + pi*0", 0)):
+            self.assertAlmostEqual(compile_expr(src)({}), want, msg=src)
+        with self.assertRaises(ValueError): compile_expr("foo(1)")
+        with self.assertRaises(ValueError): compile_expr("1 +")
+        with self.assertRaises(ValueError): compile_expr("1 < 2 == 1")   # comparisons do not chain in expr.ts
+
+class CompileBiology(unittest.TestCase):
+    def test_respiration_with_oxygen(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        env = run(sim, 120, set_params={"stage": 2})
+        self.assertAlmostEqual(env["n_atp"], 30, delta=0.5)
+        self.assertAlmostEqual(env["n_co2"], 6, delta=0.2)
+        self.assertAlmostEqual(env["n_h2o"], 12, delta=0.3)
+        self.assertEqual(sim, golden("cellular-respiration", sim))
+    def test_respiration_without_oxygen(self):
+        env = run(compile_to_simspec(load("cellular-respiration")), 120, set_params={"stage": 2, "oxygen_on": 0})
+        self.assertAlmostEqual(env["n_atp"], 2, delta=0.1)
+    def test_stage_gates_later_steps(self):
+        env = run(compile_to_simspec(load("cellular-respiration")), 60, set_params={"stage": 0})
+        self.assertAlmostEqual(env["n_co2"], 0, delta=1e-6)
+    def test_counts_never_negative(self):
+        env = run(compile_to_simspec(load("photosynthesis")), 300, track_min=True)
+        self.assertGreaterEqual(min(env["__min__"].values()), -1e-6)
+    def test_photosynthesis_golden_and_valid(self):
+        sim = compile_to_simspec(load("photosynthesis"))
+        deepzoom.validate_spec(sim, [], strict=True)
+        self.assertEqual(sim, golden("photosynthesis", sim))
+    def test_transition_events(self):
+        s = load("pendulum")
+        s["processes"].append({"id": "gate", "label": "Gate", "type": "transition", "of": "bob",
+                               "states": ["closed", "open"], "initial": "closed",
+                               "transitions": [{"from": "closed", "to": "open", "after": 1}]})
+        sim = compile_to_simspec(s)
+        self.assertIn({"id": "st_gate", "init": 0}, [{k: x[k] for k in ("id", "init")} for x in sim["state"]])
+        self.assertEqual(run(sim, 2)["st_gate"], 1)
+
+    # --- beyond the brief: the exact compiled forms and the controller's rulings
+    def test_respiration_stage_param_and_gated_atp(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        stage = next(p for p in sim["params"] if p["id"] == "stage")
+        self.assertEqual((stage["min"], stage["max"], stage["value"], stage["widget"]), (0, 2, 0, "stepper"))
+        self.assertEqual(stage["options"], ["Glycolysis (cytoplasm)", "Krebs cycle (mitochondrial matrix)",
+                                            "Electron transport chain (inner membrane)"])
+        atp = sim["equations"]["n_atp"]
+        for k in range(3):
+            self.assertIn(f"step(stage - {k} + 0.5)", atp)
+        self.assertEqual(sim["equations"]["n_glucose"], "-1*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)")
+        self.assertIn("min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1))", sim["equations"]["n_co2"])
+        says = {e["when"]: e["say"] for e in sim["events"]}
+        self.assertTrue(says["stage >= 2"].startswith("Finally, oxygen"))
+        self.assertTrue(says["!oxygen_on"].startswith("Without oxygen"))
+    def test_auto_sequence_is_derived_from_time(self):
+        sim = compile_to_simspec(load("photosynthesis"))
+        self.assertIn({"id": "stage", "label": "Two stages", "unit": "", "expr": "min(floor(t/4), 1)"}, sim["derived"])
+        self.assertNotIn("stage", [p["id"] for p in sim["params"]])
+        self.assertAlmostEqual(run(sim, 3)["n_glucose"], 0, delta=1e-9)   # the Calvin cycle waits for stage 1
+    def test_narration_merges_into_silent_event(self):
+        s = load("cellular-respiration"); ev = next(p for p in s["processes"] if p["id"] == "no_oxygen")
+        del ev["say"]; s["narration"].append({"at": "no_oxygen", "say": "No oxygen now."})
+        self.assertIn({"when": "!oxygen_on", "set": {"n_o2": "0"}, "say": "No oxygen now."}, compile_to_simspec(s)["events"])
+    def test_examples_pass_strict_validate_spec(self):
+        for name, keys in (("cellular-respiration", []), ("cellular-respiration-basic", []), ("photosynthesis", []),
+                           ("pendulum", ["pivot", "string", "bob"])):
+            sim = compile_to_simspec(load(name))
+            out = deepzoom.validate_spec(sim, keys, strict=True)
+            for k in ("state", "derived", "params", "events"):
+                self.assertEqual(len(out[k]), len(sim.get(k, [])), f"{name}.{k}")
+    def test_too_many_derived_rejected(self):
+        from explainer import SpecError
+        s = load("pendulum"); s["meta"]["depth"] = "deep"   # 4 transitions x 7 states -> 28 derived flags > 24
+        s["processes"] += [{"id": f"g{i}", "label": "G", "type": "transition", "of": "bob", "states": list("abcdefg"),
+                            "initial": "a", "transitions": [{"from": "a", "to": "b"}]} for i in range(4)]
+        with self.assertRaisesRegex(SpecError, "derived"): compile_to_simspec(s)
+
+    def _membrane(self, mode, rules=None):
+        s = load("pendulum")
+        s["objects"] += [{"id": "inside", "label": "Inside", "kind": "compartment"},
+                         {"id": "outside", "label": "Outside", "kind": "compartment"},
+                         {"id": "na", "label": "Sodium", "kind": "ion"}]
+        s["quantities"] += [{"id": "na_in", "label": "Na in", "unit": "", "role": "count", "of": "na", "in": "inside", "init": 10},
+                            {"id": "na_out", "label": "Na out", "unit": "", "role": "count", "of": "na", "in": "outside", "init": 0}]
+        s["processes"].append({"id": "leak", "label": "Leak", "type": "transport", "species": "na",
+                               "from": "inside", "to": "outside", "mode": mode, "rate": "0.5"})
+        if rules:
+            s["meta"]["depth"] = "deep"
+            s["processes"].append({"id": "pop", "label": "Pop", "type": "agents", "of": "na", "count": "na_out", "rules": rules})
+        return s
+    def test_transport_passive_and_active(self):
+        sim = compile_to_simspec(self._membrane("passive"))
+        self.assertEqual(sim["equations"]["na_in"], "-(0.5)*(na_in - na_out)")
+        self.assertEqual(sim["equations"]["na_out"], "(0.5)*(na_in - na_out)")
+        env = run(sim, 30, track_min=True)
+        self.assertAlmostEqual(env["na_in"], 5, delta=1e-3); self.assertAlmostEqual(env["na_in"] + env["na_out"], 10)
+        self.assertGreaterEqual(min(env["__min__"]["na_in"], env["__min__"]["na_out"]), -1e-6)
+        sim = compile_to_simspec(self._membrane("active"))
+        self.assertEqual(sim["equations"]["na_in"], "-(0.5)*clamp(na_in, 0, 1)")
+        env = run(sim, 60, track_min=True)
+        self.assertAlmostEqual(env["na_out"], 10, delta=1e-3); self.assertGreaterEqual(env["__min__"]["na_in"], -1e-6)
+    def test_agents_per_capita(self):
+        sim = compile_to_simspec(self._membrane("passive", rules=[
+            {"kind": "birth", "rate": "0.2"}, {"kind": "death", "rate": "0.1"}, {"kind": "death", "rate": "0.3", "when": "t > 100"}]))
+        self.assertEqual(sim["equations"]["na_out"],
+                         "((0.5)*(na_in - na_out)) + (na_out*((0.2)) - na_out*((0.1) + (0.3)*(t > 100 ? 1 : 0)))")

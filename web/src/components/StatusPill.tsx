@@ -5,7 +5,8 @@ const GLYPHS = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "�
 
 /** "Espresso is drawing …" pill with the Claude-style spinner and elapsed seconds. */
 export function StatusPill() {
-  const status = useStore(s => s.status);
+  const own = useStore(s => s.status), cur = useStore(s => s.cur);
+  const status = own && (!own.owner || own.owner === cur) ? own : null;   // a redraw of another level is not news here
   const [i, setI] = useState(0);
   useEffect(() => {
     if (!status) return;

@@ -7,7 +7,8 @@ import deepzoom
 import explainer
 from explainer import SpecError, compile_to_simspec, validate_explainer
 
-PENDULUM = json.loads(Path("docs/explainer-spec/examples/pendulum.json").read_text())
+ROOT = Path(__file__).resolve().parent.parent   # not the working directory: the suite runs from anywhere
+PENDULUM = json.loads((ROOT / "docs" / "explainer-spec" / "examples" / "pendulum.json").read_text())
 PARTS = ["pivot", "string", "bob"]
 
 

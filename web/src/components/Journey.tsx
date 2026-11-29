@@ -1,4 +1,4 @@
-import {memo, useEffect, useLayoutEffect, useMemo, useRef} from "react";
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {navigate} from "../app/controller";
 import type {LevelNode} from "../lib/types";
 import {svgThumb} from "../lib/util";
@@ -32,6 +32,13 @@ export function Journey() {
   const view = useRef<HTMLDivElement>(null), world = useRef<HTMLDivElement>(null);
   const G = useRef({k: 0.85, tx: 30, ty: 30, userMovedAt: 0, drag: null as null | {x: number; y: number}});
   const pos = useMemo(() => layout(nodes, order), [nodes, order]);
+  // the panel opens and closes with a CSS transition: re-check the view once it has its real size
+  const [vsize, setVsize] = useState("");
+  useEffect(() => {
+    const el = view.current; if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setVsize(Math.round(e.contentRect.width) + "x" + Math.round(e.contentRect.height)));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
   const ids = Object.keys(pos);
   const path = new Set(chain(cur ? nodes[cur] ?? null : null).map(n => n.id));
   let maxX = 0, maxY = 0; ids.forEach(id => { maxX = Math.max(maxX, pos[id].x + NW); maxY = Math.max(maxY, pos[id].y + NH); });
@@ -55,7 +62,7 @@ export function Journey() {
       }
     }
     apply();
-  }, [pos, cur, open, liveOn, started]);
+  }, [pos, cur, open, liveOn, started, vsize]);
 
   const fit = () => {
     const v = view.current?.getBoundingClientRect(); if (!ids.length || !v?.width) return;

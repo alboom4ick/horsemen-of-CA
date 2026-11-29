@@ -432,8 +432,21 @@
           "maxItems": 2,
           "items": {
             "type": "object",
+            "description": "A time plot ('series', or 'y' with x absent or 't') or a phase plot ('x' and 'y').",
             "required": [
               "title"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "series"
+                ]
+              },
+              {
+                "required": [
+                  "y"
+                ]
+              }
             ],
             "additionalProperties": false,
             "properties": {
@@ -460,6 +473,16 @@
           "maxItems": 6,
           "items": {
             "$ref": "#/$defs/id"
+          }
+        },
+        "drawn": {
+          "type": "object",
+          "description": "The pose the picture shows: {state or param quantity id: value}. The engine uses it as the reference for every binding; a quantity left out is taken to be drawn at its init/value.",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": "number"
           }
         }
       }

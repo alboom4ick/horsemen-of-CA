@@ -1,5 +1,5 @@
 /* ---------- editing a proposed explainer skeleton before it is built (pure, immutable) ---------- */
-import type {Depth, ExplainerSkeleton, LevelNode, SkeletonItem} from "../lib/types";
+import type {Depth, ExplainerSkeleton, LevelNode, SkeletonItem, WhatIfResponse} from "../lib/types";
 
 export type SkeletonList = "objects" | "processes" | "controls";
 
@@ -58,6 +58,12 @@ export function needsVectorParts(n: Pick<LevelNode, "sim" | "explainer">): boole
   return !!n.sim && !n.explainer;
 }
 
+/** A what-if reply that sends the learner to “Rebuild model”: the question becomes the wish the next plan must include.
+ *  New parts come back as needs_approval; new events on a locked model only as the server's Rebuild sentence in `say`. */
+export function sendsToRebuild(r: Pick<WhatIfResponse, "say" | "needs_approval">, locked: boolean): boolean {
+  return !!r.needs_approval?.length || (locked && typeof r.say === "string" && r.say.includes(REBUILD_LABEL));
+}
+
 type CompileNode = Pick<LevelNode, "title" | "narration" | "sim_brief" | "sim" | "drawn" | "picture_prompt">;
 /** The /api/explainer/compile body: the experiment brief goes along, and rebuilding a level that already has a model
  *  bypasses the server cache (the learner asked for a new one). */
@@ -67,7 +73,9 @@ export function compileRequest(n: CompileNode, skeleton: ExplainerSkeleton,
           viewBox: x.viewBox, png: x.png, key: n.drawn || n.picture_prompt, fresh: !!n.sim};
 }
 
-/** What a locked "what if…" says when it would need parts of the model the learner has not approved. */
+/** What a locked "what if…" says when it would need parts of the model the learner has not approved. The server appends
+ *  this sentence to the what-if reply itself (deepzoom.api_whatif), so the client does not post it again; it stays here so
+ *  the test can pin the button label both sides name. */
 export function lockedNote(ids: string[]): string {
   return `This needs new parts of the model (${ids.join(", ")}). Choose “${REBUILD_LABEL}” and add them when you approve the new plan.`;
 }

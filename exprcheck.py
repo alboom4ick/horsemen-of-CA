@@ -10,8 +10,10 @@ FUNCS = {"sin": 1, "cos": 1, "tan": 1, "asin": 1, "acos": 1, "atan": 1, "atan2":
          "ln": 1, "log": 1, "log10": 1, "min": -1, "max": -1, "pow": 2, "sign": 1, "floor": 1, "ceil": 1, "round": 1,
          "hypot": -1, "clamp": 3, "step": 1, "deg": 1, "rad": 1}
 RESERVED = set(FUNCS) | {"t", "pi", "PI"}
-TOKEN = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|&&|\|\||[-+*/%^()<>!?:,])")
-IDENT = re.compile(r"^[A-Za-z_]\w{0,23}$")
+# re.ASCII: in the browser (expr.ts, no u flag) \d and \w are ASCII-only, so 'x₀' or '٣' must fail here too, not there.
+TOKEN = re.compile(r"\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|&&|\|\||[-+*/%^()<>!?:,])", re.ASCII)
+IDENT = re.compile(r"[A-Za-z_]\w{0,23}\Z", re.ASCII)   # \Z, not $: "$" also matches before a trailing newline
+_DIGITS, _ALPHA = set("0123456789."), set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
 
 
 def check_expr(src, names):
@@ -95,9 +97,9 @@ def check_expr(src, names):
         if t == "(":
             ternary()
             need(")")
-        elif t[0].isdigit() or t[0] == ".":
+        elif t[0] in _DIGITS:
             pass
-        elif t[0].isalpha() or t[0] == "_":
+        elif t[0] in _ALPHA:
             if eat("("):
                 if t not in FUNCS:
                     raise ValueError(f"unknown function '{t}' in '{s}' (allowed: {', '.join(sorted(FUNCS))})")
@@ -134,7 +136,7 @@ def names_in(src):
         if not m:
             break
         tok = m.group(1)
-        if (tok[0].isalpha() or tok[0] == "_") and tok not in RESERVED:
+        if tok[0] in _ALPHA and tok not in RESERVED:
             out.add(tok)
         i = m.end()
     return out

@@ -1,16 +1,21 @@
 /* ---------- label <-> part mapping and highlighting ----------
-   Espresso connects most labels to their part with a thin leader line. We follow the line from the label to its far end
-   and take the smallest filled shape under that point. Labels without a line use the shape they sit on. All in the browser. */
+   The pictures usually say which part a label names: library diagrams pair <g data-label="spring"> with
+   <g data-part="spring">, illustrations put <!--spring--> before each shape. We use those exact names first.
+   Otherwise we follow the label's thin leader line to its far end and take the smallest filled shape under that point;
+   labels without a line use the shape they sit on. All in the browser. */
+import {norm} from "../lib/util";
 import {dom} from "./dom";
 
 const NS = "http://www.w3.org/2000/svg";
 const SHAPES = "path,rect,circle,ellipse,polygon";
+const LSHAPES = "path,rect,circle,ellipse,polygon,polyline,line";   // named parts can be strokes (a spring, a string)
 
 export interface Pt { x: number; y: number; }
 export interface Box { x: number; y: number; w: number; h: number; }
-export interface PartMap { target: SVGGraphicsElement | null; leader: SVGGeometryElement | null; }
+/** `extra`: more shapes of the same part (an illustration names each shape of an object separately). */
+export interface PartMap { target: SVGGraphicsElement | null; leader: SVGGeometryElement | null; extra?: SVGGraphicsElement[]; }
 export interface LabelRef { t: SVGTextElement; label: string; }
-export interface IndexEntry extends LabelRef { target: SVGGraphicsElement; area: number; }
+export interface IndexEntry extends LabelRef { target: SVGGraphicsElement; extra?: SVGGraphicsElement[]; area: number; }
 
 /** Per-picture bookkeeping, kept outside the DOM element. */
 export interface SvgMeta { labels: LabelRef[]; index: IndexEntry[] | null; hov: SVGTextElement | null; labelHover: boolean; }
@@ -39,7 +44,40 @@ export function distToBox(p: Pt, b: Box): number {
   const dx = Math.max(b.x - p.x, 0, p.x - b.x - b.w), dy = Math.max(b.y - p.y, 0, p.y - b.y - b.h);
   return Math.hypot(dx, dy);
 }
+export function boxGap(a: Box, b: Box): number {
+  return Math.hypot(Math.max(a.x - b.x - b.w, b.x - a.x - a.w, 0), Math.max(a.y - b.y - b.h, b.y - a.y - a.h, 0));
+}
+/** Shapes that carry the label's name: the one nearest the anchor (smallest on a tie), then every shape of that name
+    within `gap` of the ones taken (one object drawn as several shapes). Two objects of one name far apart stay separate,
+    as in LIVE's splitObjects. Returns indices into `boxes`, nearest first. */
+export function pickNamed(boxes: Box[], at: Pt, gap: number): number[] {
+  if (!boxes.length) return [];
+  let first = 0, bd = Infinity, ba = Infinity;
+  boxes.forEach((b, i) => {
+    const d = distToBox(at, b), a = b.w * b.h;
+    if (d < bd - 1e-6 || (d <= bd + 1e-6 && a < ba)) { first = i; bd = d; ba = a; }
+  });
+  const out = [first], left = new Set(boxes.keys()); left.delete(first);
+  for (let k = 0; k < out.length; k++) for (const j of [...left]) if (boxGap(boxes[out[k]], boxes[j]) < gap) { out.push(j); left.delete(j); }
+  return out;
+}
 function usable(el: Element): boolean { return !el.closest("defs,clipPath,mask,pattern,symbol,marker,.hl-layer"); }
+
+/** Illustrations name every shape with the comment just before it (<!--pulley wheel-->): normalized name -> shapes. */
+const namedCache = new WeakMap<SVGSVGElement, Map<string, SVGGraphicsElement[]>>();
+function namedShapes(svg: SVGSVGElement): Map<string, SVGGraphicsElement[]> {
+  let m = namedCache.get(svg); if (m) return m;
+  m = new Map();
+  const w = document.createTreeWalker(svg, NodeFilter.SHOW_COMMENT);
+  for (let c = w.nextNode(); c; c = w.nextNode()) {
+    const name = norm(c.nodeValue); let s = c.nextSibling; while (s && s.nodeType !== 1) s = s.nextSibling;
+    const el = s as Element | null;
+    if (!name || !el || !el.matches(LSHAPES) || !usable(el) || el.closest("[data-labels]") || el.getAttribute("data-role") === "background") continue;
+    const list = m.get(name); if (list) list.push(el as SVGGraphicsElement); else m.set(name, [el as SVGGraphicsElement]);
+  }
+  namedCache.set(svg, m);
+  return m;
+}
 export function endpoints(svg: SVGSVGElement, el: Element): [DOMPoint, DOMPoint] | null {
   const m = rootMatrix(svg, el), tag = el.tagName.toLowerCase();
   if (tag === "line") return [pt(svg, +el.getAttribute("x1")!, +el.getAttribute("y1")!, m), pt(svg, +el.getAttribute("x2")!, +el.getAttribute("y2")!, m)];
@@ -50,8 +88,17 @@ export function endpoints(svg: SVGSVGElement, el: Element): [DOMPoint, DOMPoint]
   } catch { return null; }
 }
 
+const keep = (t: SVGTextElement, res: PartMap): PartMap => { partCache.set(t, res); return res; };
+
 export function mapLabel(svg: SVGSVGElement, t: SVGTextElement): PartMap {
   const cached = partCache.get(t); if (cached) return cached;
+  // 0. library diagrams state the mapping: <g data-label="spring"> (text + leader) names <g data-part="spring">
+  const lg = t.closest("[data-label]"), key = lg?.getAttribute("data-label");
+  if (lg && key) {
+    const gs = [...svg.querySelectorAll<SVGGraphicsElement>("[data-part]")].filter(g => g.getAttribute("data-part") === key && !g.closest("[data-labels]") && usable(g)
+      && [...g.querySelectorAll(LSHAPES)].some(s => s.getAttribute("data-role") !== "leader"));   // an empty named group: use the geometry below
+    if (gs.length) return keep(t, {target: gs[0], leader: lg.querySelector<SVGGeometryElement>('line[data-role="leader"],polyline[data-role="leader"],path[data-role="leader"]'), extra: gs.slice(1)});
+  }
   const vb = svg.viewBox.baseVal, W = vb.width || 800, H = vb.height || 600, AREA = W * H;
   const lb = rootBox(svg, t), labelArea = Math.max(1, lb.w * lb.h);
   // 1. the leader line: a thin unfilled stroke whose one end touches this label
@@ -67,6 +114,18 @@ export function mapLabel(svg: SVGSVGElement, t: SVGTextElement): PartMap {
   });
   const viaLine = !!anchor;
   const at: Pt = anchor ?? pt(svg, lb.x + lb.w / 2, lb.y + lb.h / 2);
+  // 1b. illustrations name each shape (<!--pulley wheel-->): of the shapes named like the label, the one the leader
+  //     points at (or nearest the label) and the same-named shapes next to it
+  const named = namedShapes(svg).get(norm(t.textContent));
+  if (named?.length) {
+    const boxes: Box[] = [], els: SVGGraphicsElement[] = [];
+    named.forEach(el => { try { boxes.push(rootBox(svg, el)); els.push(el); } catch { /* not rendered */ } });
+    const pick = pickNamed(boxes, at, 0.05 * Math.max(W, H)).map(i => els[i]);
+    if (pick.length) {
+      const ld = leader as SVGGeometryElement | null;   // a stroke of the part itself is not its leader
+      return keep(t, {target: pick[0], leader: ld && !pick.some(e => e === ld || e.contains(ld)) ? ld : null, extra: pick.slice(1)});
+    }
+  }
   // 2. the smallest filled shape under the anchor (skip the background, marker dots, and the label's own box)
   let hit: SVGGraphicsElement | null = null, hitArea = Infinity, boxHit: SVGGraphicsElement | null = null, boxArea = Infinity;
   svg.querySelectorAll<SVGGeometryElement>(SHAPES).forEach(el => {
@@ -93,9 +152,7 @@ export function mapLabel(svg: SVGSVGElement, t: SVGTextElement): PartMap {
       } catch { /* ignore */ }
     }
   }
-  const res: PartMap = {target, leader};
-  partCache.set(t, res);
-  return res;
+  return keep(t, {target, leader});
 }
 
 /* Espresso often sets font, size and colour on a parent <g>; a clone moved to the top would lose them
@@ -111,6 +168,12 @@ function cloneOnTop(svg: SVGSVGElement, layer: SVGGElement, el: Element, cls: st
   const src = [el, ...el.querySelectorAll("*")], dst = [c, ...c.querySelectorAll("*")];
   src.forEach((x, i) => { if (dst[i]) copyStyle(x, dst[i]); });
   c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  // the copy must not look like a part: LIVE indexes parts by data-part/data-label and by <!--name--> comments,
+  // and may do so while a highlight is showing
+  for (const x of [c, ...c.querySelectorAll("[data-part],[data-label]")]) { x.removeAttribute("data-part"); x.removeAttribute("data-label"); }
+  const cw = document.createTreeWalker(c, NodeFilter.SHOW_COMMENT), cs: Node[] = [];
+  for (let n = cw.nextNode(); n; n = cw.nextNode()) cs.push(n);
+  cs.forEach(n => n.parentNode?.removeChild(n));
   c.setAttribute("transform", `matrix(${m.a},${m.b},${m.c},${m.d},${m.e},${m.f})`);
   c.classList.add(cls); layer.appendChild(c);
 }
@@ -121,7 +184,7 @@ export function highlightPart(svg: SVGSVGElement, t: SVGTextElement, label: stri
   let part: PartMap = {target: null, leader: null};
   try { part = mapLabel(svg, t); } catch { /* ignore */ }
   const layer = document.createElementNS(NS, "g") as SVGGElement; layer.setAttribute("class", "hl-layer");
-  if (part.target) cloneOnTop(svg, layer, part.target, "hl-target");
+  if (part.target) [part.target, ...(part.extra || [])].forEach(el => cloneOnTop(svg, layer, el, "hl-target"));
   if (part.leader) cloneOnTop(svg, layer, part.leader, "hl-leader");
   cloneOnTop(svg, layer, t, "hl-label");
   t.classList.add("hl-src");   // hide the original under the copy
@@ -150,10 +213,12 @@ export function partIndex(svg: SVGSVGElement): IndexEntry[] {
   if (M.index) return M.index;
   const idx: IndexEntry[] = [];
   M.labels.forEach(({t, label}) => {
-    let target: SVGGraphicsElement | null = null; try { target = mapLabel(svg, t).target; } catch { /* ignore */ }
-    if (!target) return;
-    let area = 0; try { const b = rootBox(svg, target); area = b.w * b.h; } catch { /* ignore */ }
-    target.classList.add("zp"); idx.push({t, label, target, area});
+    let part: PartMap | null = null; try { part = mapLabel(svg, t); } catch { /* ignore */ }
+    const target = part?.target; if (!target) return;
+    const extra = part!.extra || [];
+    let area = 0;
+    [target, ...extra].forEach(el => { try { const b = rootBox(svg, el); area += b.w * b.h; } catch { /* ignore */ } el.classList.add("zp"); });
+    idx.push({t, label, target, extra, area});
   });
   idx.sort((a, b) => a.area - b.area);  // smallest first: the most specific part wins
   M.index = idx;
@@ -161,7 +226,8 @@ export function partIndex(svg: SVGSVGElement): IndexEntry[] {
 }
 export function partAt(svg: SVGSVGElement, n: Element | null): IndexEntry | null {
   if (!n || n.closest?.(".hl-layer,.zt")) return null;
-  return partIndex(svg).find(x => x.target === n || x.target.contains(n)) || null;
+  const has = (el: Element) => el === n || el.contains(n);
+  return partIndex(svg).find(x => has(x.target) || !!x.extra?.some(has)) || null;
 }
 export function partAtPoint(svg: SVGSVGElement, x: number, y: number): IndexEntry | null {
   for (const n of document.elementsFromPoint(x, y)) {

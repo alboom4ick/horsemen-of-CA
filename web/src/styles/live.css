@@ -56,6 +56,10 @@
 .lv-step button{border:1px solid var(--border);background:var(--panel);border-radius:6px;padding:1px 7px;cursor:pointer;color:inherit}
 .lv-step button:disabled{opacity:.35;cursor:default}
 .lv-presets{display:flex;flex-wrap:wrap;gap:6px}
+.lv-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--muted)}
+.lv-legend span{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.lv-legend i{flex:none;width:9px;height:9px;border-radius:50%}
+.lv-legend b{font:500 12px var(--mono);color:var(--text)}
 /* depth switch (top bar, start screen) */
 .depth{flex:none;display:inline-flex;border:1px solid var(--border);border-radius:999px;overflow:hidden;background:var(--panel)}
 .depth button{border:0;background:none;padding:5px 9px;font-size:12.5px;color:var(--muted);white-space:nowrap}
@@ -82,3 +86,8 @@
 .pc-ro{margin-top:6px;font-size:12.5px;color:var(--muted)}
 .pc-ro b{font-weight:500;color:var(--text)}
 .card.proposal .tbtn:disabled{opacity:.5;cursor:not-allowed}
+.card.proposal.old{opacity:.6}
+.pc-want{margin:0 0 6px;font-size:12.5px;color:var(--accent-2)}
+.pc-want b{font-weight:500}
+.pc-help{margin:0 0 6px;font-size:12.5px;color:var(--muted)}
+.pc-help b{font-weight:500;color:var(--text)}

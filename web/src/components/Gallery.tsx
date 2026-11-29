@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {galleryQuery, secondsToMs} from "../app/publish";
 import {api} from "../lib/api";
 import type {GalleryCard} from "../lib/types";
@@ -17,7 +17,12 @@ export function Gallery() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (cursor: string, replace: boolean, stale: () => boolean) => {
+  const token = useRef(0);   // bumped on every request: only the latest one may write state
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => { back.current?.focus(); }, []);
+
+  const load = useCallback(async (cursor: string, replace: boolean) => {
+    const mine = ++token.current, stale = () => token.current !== mine;
     setLoading(true); setError("");
     try {
       const page = await api.gallery(galleryQuery({subject, depth, cursor}));
@@ -29,16 +34,15 @@ export function Gallery() {
   }, [subject, depth]);
 
   useEffect(() => {
-    let dead = false;
     setItems([]); setNext(null);
-    load("", true, () => dead);
-    return () => { dead = true; };
+    load("", true);
+    return () => { token.current++; };
   }, [load]);
 
   return (
     <div className="gallery" role="region" aria-label="Verified wonderflows">
       <div className="gal-top">
-        <button type="button" className="tbtn" onClick={() => window.location.assign("/")}>← Back</button>
+        <button ref={back} type="button" className="tbtn" onClick={() => window.location.assign("/")}>← Back</button>
         <h2>Verified wonderflows</h2>
         <span className="sp" />
         <label>Subject <select value={subject} onChange={e => setSubject(e.target.value)}>
@@ -69,7 +73,7 @@ export function Gallery() {
         })}
       </div>
       {loading && <p className="gal-msg">Loading…</p>}
-      {next && !loading && <button type="button" className="tbtn gal-more" onClick={() => load(next, false, () => false)}>Load more</button>}
+      {next && !loading && <button type="button" className="tbtn gal-more" onClick={() => load(next, false)}>Load more</button>}
     </div>
   );
 }

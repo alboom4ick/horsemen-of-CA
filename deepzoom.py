@@ -1314,6 +1314,39 @@ def api_experiment(req):
             "zoom_targets": [str(t) for t in zt][:lim["labels_max"]], "directions": []}
 
 
+SYSTEM_INTENT = """You sort a learner's first request in an educational app into one of two modes.
+explore: they want to learn what something IS: its parts, structure, anatomy, history, how it is built or organised
+  (a labelled picture they can zoom into). Examples: "a volcano", "the human eye", "how is a smartphone built",
+  "tell me about the Roman Colosseum", "what is inside a cell".
+experiment: they want to SEE SOMETHING HAPPEN and play with it: motion, forces, a process over time, changing a
+  quantity and watching the effect, "what happens if", "how does X affect Y", "simulate". Examples: "a simple
+  pendulum", "how air resistance works with a car", "what happens if I drop a ball on the Moon", "how does the angle
+  change how far a cannonball flies", "a mass on a spring".
+When unsure, answer explore.
+Return JSON only: {"kind": "explore" | "experiment", "idea": "<for experiment: the experiment as a short English
+noun phrase, max 12 words, e.g. 'a car moving through air with adjustable drag'; for explore: empty>"}"""
+
+_intent_cache = {}
+
+
+def api_intent(req):
+    """Explore or experiment? Gemini reads the learner's own words (the start screen's single search box)."""
+    text = " ".join(str(req.get("text") or "").split())[:300]
+    if not text:
+        raise ApiError(400, "Say what you want to explore")
+    if text.lower() in _intent_cache:
+        return _intent_cache[text.lower()]
+    try:
+        r = gemini(SYSTEM_INTENT, [{"text": text}], LIVE_THINKING)
+    except ApiError:
+        return {"kind": "explore", "idea": ""}   # never block the start: the old behaviour is the fallback
+    kind = "experiment" if str(r.get("kind", "")).strip().lower() == "experiment" else "explore"
+    idea = " ".join(str(r.get("idea") or "").split())[:120] if kind == "experiment" else ""
+    out = {"kind": kind, "idea": idea or (text if kind == "experiment" else "")}
+    _intent_cache[text.lower()] = out
+    return out
+
+
 def api_experiments(req):
     path = clean_path(req.get("path"))
     user = (f"TOPIC: {txt(req.get('topic'), 300) or '(none yet: suggest classic school physics experiments)'}\n"
@@ -1326,7 +1359,7 @@ def api_experiments(req):
 
 
 ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify,
-          "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment,
+          "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment, "/api/intent": api_intent,
           "/api/experiments": api_experiments,
           "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
 ASSET_TYPES = {".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".woff2": "font/woff2"}   # Python 3.9 lacks some

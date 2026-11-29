@@ -7,6 +7,7 @@ import {Icon} from "./Icon";
 import {LivePanel} from "./LivePanel";
 import {Player, Subtitles} from "./Player";
 import {StartScreen} from "./StartScreen";
+import {Filmstrip} from "./Filmstrip";
 import {StatusPill} from "./StatusPill";
 
 /** The picture viewport. Picture layers are added and animated by engine/stage.ts inside `.layers`. */
@@ -24,13 +25,13 @@ export function Stage() {
         <button className={"tbtn life" + (liveOn ? " on" : "")} hidden={!cur} title="Turn this picture into a running simulation" onClick={() => bringToLife()}>
           ⚡<span>{liveOn ? "Exit live" : "Bring it to life"}</span>
         </button>
-        <button className="tbtn" hidden={!cur} title="Replay narration" onClick={replay}><Icon name="replay" />Replay</button>
+        <button className="tbtn ic" hidden={!cur || liveOn} title="Replay narration" aria-label="Replay narration" onClick={replay}><Icon name="replay" /></button>
       </div>
       <Subtitles />
       <Player />
       <div id="tip" ref={tip} />
-      <Hint />
-      <KindTag />
+      <div className="meta"><KindTag /><Hint /></div>
+      <Filmstrip />
       <LivePanel />
     </div>
   );
@@ -49,7 +50,7 @@ function KindTag() {
   const v = n.verify;
   return (
     <div className="kindtag">
-      {n.picture_kind} · Espresso
+      <Icon name={n.picture_kind === "drawing" ? "pen" : "diagram"} />{n.picture_kind} · Espresso
       {v && v !== "pending" && (v.ok ? <> · <span className="ok">✓ checked</span></> : <> · <span className="warn">⚠ check flagged</span></>)}
     </div>
   );

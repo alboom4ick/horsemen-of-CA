@@ -45,6 +45,8 @@ export const api = {
     post<Verify>("/api/verify", b),
   simulate: (b: Record<string, unknown>) => post<SimSpec>("/api/simulate", b),
   whatif: (b: Record<string, unknown>) => post<WhatIfResponse>("/api/whatif", b),
+  /** Explore or experiment? Gemini reads the learner's own words. */
+  intent: (text: string) => post<{kind: "explore" | "experiment"; idea: string}>("/api/intent", {text}),
   experiment: (b: {topic: string; path: string[]; idea: string; depth?: Depth; lens?: string}) => post<LevelResponse>("/api/experiment", b),
   experiments: (b: {topic: string; path: string[]; lens?: string}) => post<{options: ExperimentOption[]}>("/api/experiments", b),
   explainerPropose: (b: Record<string, unknown>) => post<{skeleton: ExplainerSkeleton}>("/api/explainer/propose", b),

@@ -2,7 +2,7 @@
 import {api} from "../lib/api";
 import {toPng} from "../lib/util";
 import {
-  addMsg, addNode, msgErr, msgNote, msgTyping, nextId, node, patchNode, removeMsg, removeNode, replaceMsg, setChild, status, titles, lensOf, toast, useStore,
+  addMsg, addNode, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode, replaceMsg, setChild, status, titles, lensOf, toast, useStore,
 } from "../store/store";
 import {narrate, stopSpeak} from "../engine/narrator";
 import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/stage";
@@ -166,13 +166,14 @@ export async function whatIf(question: string) {
 }
 
 /* ---------- experiments designed by Gemini ---------- */
-export async function goExperiment(idea: string) {
+export async function goExperiment(idea: string, said?: string) {
   idea = idea.trim(); if (!idea) return;
   if (get().busy || get().live.loading) return toast("Still working…");
   if (LIVE.on) stopLive();
   if (!get().topic) {   // an experiment from the start screen is a chat of its own
     await beginSession();
     set({topic: idea, nodes: {}, order: [], cur: null, messages: [], historyOpen: false}); msgNote("Experiment: " + idea);
+    if (said && said.trim().toLowerCase() !== idea.toLowerCase()) msgUser(said);
   }
   const ok = alive();   // taken after beginSession: that started the new chat
   const parent = node(get().cur), ckey = "experiment:" + idea.toLowerCase();

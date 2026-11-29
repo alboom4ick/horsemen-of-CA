@@ -24,7 +24,7 @@ try { N.rate = parseFloat(localStorage.getItem("dz-rate") || "") || 1; } catch {
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => { try { speechSynthesis.cancel(); } catch { /* none */ } });
 
 /* per-frame listeners (the player updates its seek bar directly, outside React) */
-export interface Frame { frac: number; elapsed: number; duration: number; }
+export interface Frame { frac: number; elapsed: number; duration: number; chunk: string; local: number; }
 const frameListeners = new Set<(f: Frame) => void>();
 export function onFrame(cb: (f: Frame) => void) { frameListeners.add(cb); return () => { frameListeners.delete(cb); }; }
 
@@ -213,7 +213,8 @@ function tick() {
 function durationS(): number { return N.mode === "audio" && audio && isFinite(audio.duration) ? audio.duration : N.total / CPS; }
 function emit(pos: number) {
   const frac = Math.max(0, Math.min(1, pos / N.total)), duration = durationS();
-  frameListeners.forEach(cb => cb({frac, elapsed: frac * duration, duration}));
+  const k = N.parts.length ? idxAt(pos) : 0, chunk = N.parts[k] || "", local = pos - (N.starts[k] || 0);
+  frameListeners.forEach(cb => cb({frac, elapsed: frac * duration, duration, chunk, local}));
 }
 function endN() {
   N.playing = false; N.ended = true; N.pos = N.vis = N.total;
@@ -251,7 +252,8 @@ export function scrub(f: number | null) {
   if (f === null) { N.scrubbing = false; return; }
   N.scrubbing = true; const pos = f * N.total;
   showSub(N.parts[idxAt(Math.min(pos, N.total - 1))]);
-  const duration = durationS(); frameListeners.forEach(cb => cb({frac: f, elapsed: f * duration, duration}));
+  const duration = durationS(), k = idxAt(Math.min(pos, N.total - 1));
+  frameListeners.forEach(cb => cb({frac: f, elapsed: f * duration, duration, chunk: N.parts[k] || "", local: pos - (N.starts[k] || 0)}));
 }
 /** Previous / next sentence; "previous" first goes back to the start of the current one. */
 export function stepN(dir: -1 | 1) {

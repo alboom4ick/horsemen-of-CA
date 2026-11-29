@@ -183,12 +183,34 @@ class Publish(FlowsBase):
         f = session(cur=xss); cases.append(f)
         f = session(cur=["n1"]); cases.append(f)
         f = session(); f["nodes"]["n1"]["id"] = "n" * 33; cases.append(f)                     # too long
-        f = session(); f["nodes"]["n2"]["sources"] = [{"title": "x", "url": "javascript:alert(1)"}]; cases.append(f)
-        f = session(); f["nodes"]["n2"]["sources"] = [{"title": "x"}]; cases.append(f)
-        f = session(); f["nodes"]["n2"]["sources"] = "https://x"; cases.append(f)
+        f = session(); f["nodes"]["n1"]["id"] = "n1\n"; cases.append(f)                     # trailing newline
+        f = session(); f["nodes"]["n1\n"] = {"id": "n1\n"}; cases.append(f)
+        f = session(order=["n2\n"]); cases.append(f)
+        f = session(cur="n1\n"); cases.append(f)
         for i, f in enumerate(cases):
             self.assertEqual(self.status_of(self.publish, f, "T", "physics", f"7.7.7.{i}"), 400, i)
         self.assertEqual(list(self.store.list_flows(verified=False)[0]), [])
+
+    def test_sources_keep_http_links_and_drop_the_rest(self):
+        f = session()
+        good = [{"title": "Hooke", "url": "https://en.wikipedia.org/wiki/Hooke's_law"},
+                {"title": "Space", "url": "HTTP://example.org/a b?q=\"x\""}]
+        f["nodes"]["n2"]["sources"] = good + [{"title": "x", "url": "javascript:alert(1)"},
+                                              {"title": "y", "url": " https://lead.space"}, {"title": "z"}, "junk",
+                                              {"title": "d", "url": "data:text/html,x"}]
+        f["nodes"]["n1"]["sources"] = "https://not-a-list"
+        g = flows.get(self.publish(f)["id"])
+        self.assertEqual(g["flow"]["nodes"]["n2"]["sources"], good)
+        self.assertEqual(g["flow"]["nodes"]["n1"]["sources"], [])
+        self.assertNotIn("sources", g["flow"]["nodes"]["n3"])
+
+    def test_trailing_newline_ids_refused(self):
+        r = self.publish()
+        self.assertEqual(self.status_of(flows.get, r["id"] + "\n"), 404)
+        self.assertEqual(self.status_of(flows.unpublish, {"id": r["id"] + "\n", "publisher_key": r["publisher_key"]}), 403)
+        sha = self.store.get_flow(r["id"])["cover"]
+        self.assertEqual(self.status_of(flows.picture, sha + "\n"), 404)
+        self.assertEqual(flows.picture(sha), self.store.get_picture(sha))
 
     def test_web_style_flow_passes(self):
         f = session(nodes={f"n{i}": {"id": f"n{i}", "parent": f"n{i - 1}" if i > 1 else None,

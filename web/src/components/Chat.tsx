@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useRef, useState, type ReactNode} from "react";
 import {levelNumber, navigate, pickOption, pickWider, send} from "../app/controller";
 import {stopSpeak} from "../engine/narrator";
 import {meta} from "../engine/parts";
@@ -9,7 +9,6 @@ import {goExperiment} from "../live/liveController";
 import type {Direction} from "../lib/types";
 import {msgUser, toast, useStore, type Msg} from "../store/store";
 import {Icon} from "./Icon";
-import {History} from "./History";
 import {ErrorBoundary} from "./ErrorBoundary";
 import {AuthorBadge} from "./Educator";
 import {ProposalCard} from "./ProposalCard";
@@ -19,21 +18,16 @@ const QUICK: [string, string][] = [["zoom in", "zoom in"], ["zoom out", "zoom ou
 
 export function Chat() {
   const messages = useStore(s => s.messages), model = useStore(s => s.model), gradium = useStore(s => s.gradium);
-  const histOpen = useStore(s => s.historyOpen), nChats = useStore(s => s.sessions.length), topic = useStore(s => s.topic);
-  const shared = useStore(s => s.shared), forkedFrom = useStore(s => s.forkedFrom);
+  const topic = useStore(s => s.topic), shared = useStore(s => s.shared), forkedFrom = useStore(s => s.forkedFrom);
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; }, [messages, histOpen]);
+  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight; }, [messages]);
   return (
-    <aside>
+    <aside className="chat">
       <div className="chead">
-        <span className="ctitle" title={model ? (gradium ? "Gradium voice · " : "browser voice · ") + model : ""}>{histOpen ? "Chats" : shared ? shared.title || "Shared wonderflow" : topic || "Guide"}</span>
-        {!histOpen && !shared && topic && (forkedFrom ? <ForkedFrom from={forkedFrom} /> : <AuthorBadge />)}
-        <span className="sp" />
-        {!shared && <button className={"hbtn" + (histOpen ? " on" : "")} title="Chat history: switch between topics and experiments" onClick={() => useStore.setState({historyOpen: !histOpen})}>
-          {histOpen ? <>← Back to chat</> : <><Icon name="journey" />Chats {nChats > 0 && <small>{nChats}</small>}</>}
-        </button>}
+        <span className="ctitle" title={model ? (gradium ? "Gradium voice · " : "browser voice · ") + model : ""}>{shared ? shared.title || "Shared wonderflow" : topic || "Guide"}</span>
+        {!shared && topic && (forkedFrom ? <ForkedFrom from={forkedFrom} /> : <AuthorBadge />)}
       </div>
-      {histOpen && !shared ? <History /> : <div id="msgs" ref={box}>{messages.map(m => <ErrorBoundary key={m.id} what="message"><Message m={m} /></ErrorBoundary>)}</div>}
+      <div id="msgs" ref={box}>{messages.map(m => <ErrorBoundary key={m.id} what="message"><Message m={m} /></ErrorBoundary>)}</div>
       {shared ? <SharedBanner /> : <>
         {/* before a topic only the experiments button makes sense: the others need a picture */}
         <div className="qhelp">{QUICK.filter(([, q]) => topic || q === "experiments").map(([label, q]) => <button key={q} onClick={() => send(q)}>{label}</button>)}</div>
@@ -47,7 +41,7 @@ function Message({m}: {m: Msg}) {
   switch (m.t) {
     case "user": return <div className="m-user">{m.text}</div>;
     case "note": return <div className="m-note">{m.text}</div>;
-    case "err": return <div className="m-err">{m.text}</div>;
+    case "err": return <ErrNote text={m.text} />;
     case "typing": return <div className="card"><span className="typing"><i /><i /><i /></span></div>;
     case "whatif": return <div className="card"><div className="h"><span className="k">⚡</span>What if</div><div className="n">{m.text}</div></div>;
     case "level": return <LevelRow nodeId={m.nodeId} />;
@@ -70,6 +64,24 @@ function Message({m}: {m: Msg}) {
   }
 }
 
+/** A quiet, collapsed-by-default notice: one gray line, the details open on click. Clicks inside never reach the row under it. */
+function Fold({label, children}: {label: string; children?: ReactNode}) {
+  if (!children) return <div className="fold"><div className="fold-head"><Icon name="info" />{label}</div></div>;
+  return (
+    <details className="fold" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+      <summary className="fold-head"><Icon name="info" />{label}<Icon name="chevron" className="i fold-chev" /></summary>
+      <div className="fold-body">{children}</div>
+    </details>
+  );
+}
+
+/** "Something went wrong: <the server's message>": the head stays visible, the technical part folds away. */
+function ErrNote({text}: {text: string}) {
+  const i = text.indexOf(": ");
+  const head = i > 0 && i < 60 ? text.slice(0, i) : text, detail = i > 0 && i < 60 ? text.slice(i + 2) : "";
+  return <div className="m-err"><Fold label={head}>{detail ? <p>{detail}</p> : null}</Fold></div>;
+}
+
 /** The story is told in subtitles; the chat keeps a compact, clickable row per level with Gemini's check. */
 function host(url: string): string {
   try { return new URL(url).hostname.replace(/^(www|en|m)\./, ""); } catch { return url; }
@@ -86,8 +98,9 @@ function LevelRow({nodeId}: {nodeId: string}) {
       {v === "pending" && <span className="badge vb">Fact-checking picture…</span>}
       {v && v !== "pending" && (v.ok
         ? <span className="badge vb ok"><Icon name="check" />Picture fact-checked by Gemini</span>
-        : <span className="badge vb warn"><Icon name="warn" />Gemini flagged possible issues</span>)}
-      {v && v !== "pending" && !v.ok && <ul className="issues">{v.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+        : <Fold label={v.issues.length ? `Gemini flagged ${v.issues.length} possible issue${v.issues.length === 1 ? "" : "s"}` : "Gemini flagged possible issues"}>
+            {!!v.issues.length && <ul className="issues">{v.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          </Fold>)}
       {!!n.sources?.length && (
         <div className="srcs"><Icon name="globe" />Sources:
           {n.sources.map(s => (

@@ -108,6 +108,9 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .ib:hover{background:var(--hover);color:var(--text)}
 .ib.send{background:var(--accent);color:#fff}.ib.send:hover{background:var(--accent-2)}
 .ib.rec{background:var(--danger);color:#fff;animation:bl 1.2s infinite}
+.ib{position:relative}
+.ib .lvl-ring{position:absolute;inset:0;border-radius:10px;background:var(--danger);opacity:.28;transition:transform .08s linear;pointer-events:none}
+.ib.busy{color:var(--accent-2);animation:bl 1s infinite}
 .qhelp{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px}
 .qhelp button{border:1px dashed var(--border);background:transparent;border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted)}
 .qhelp button:hover{color:var(--text);border-color:var(--faint)}
@@ -146,6 +149,10 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 .lvl .r .k{color:var(--accent-2)}
 .lvl .r b{font:500 15px var(--serif);flex:1}
 .lvl .r small{color:var(--faint);font-size:12px}
+.srcs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px;color:var(--muted)}
+.srcs .i{width:13px;height:13px}
+.srcs a{color:var(--accent-2);text-decoration:none;border:1px solid var(--border);border-radius:999px;padding:1px 8px;background:var(--bg)}
+.srcs a:hover{border-color:var(--accent-2);text-decoration:underline}
 .opts.wider .opt{border-style:dashed}.opts.wider .opt .ic{color:#12A37A}
 .opt.seen{opacity:.75}.opt.seen b::after{content:"  ✓ visited";color:var(--ok);font:12px var(--sans)}
 /* journey map — node editor look (DaVinci Resolve) */

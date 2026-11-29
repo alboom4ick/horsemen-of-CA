@@ -8,8 +8,10 @@ interactive simulation. Built at Big Berlin Hack (F13 track).
 - **F13 Espresso** draws every level as labelled vector art (drawings, textbook diagrams, charts, maps).
 - **Gemini** plans each level, writes the narration and an exact picture prompt, fact-checks every finished picture,
   and — in LIVE mode — turns the picture into a mathematical model and changes it when you ask "what if…".
-- The **browser's built-in voice** narrates; narration is shown as subtitles. Gradium is optional
-  (`DEEPZOOM_VOICE=gradium` plus `GRADIUM_API_KEY`).
+- **Gradium** narrates (narration is shown as subtitles) and listens: the microphone button records one question,
+  stops by itself when you pause, and Gradium speech recognition turns it into text, with the labels of the current
+  picture boosted so part names come back right. Without `GRADIUM_API_KEY` the browser's built-in voice and speech
+  recognition are used.
 
 ## Explore
 
@@ -82,6 +84,15 @@ illustration (slower, sometimes wrong). wonderflow plays to that:
 - Gemini fact-checks every picture and grades it; a useless one is replaced automatically by a simpler request (up to
   two tries) and the best-scoring picture stays.
 
+### Facts with sources (Tavily)
+
+With `TAVILY_API_KEY` set, every level starts with a Tavily web search (the topic, the clicked part in its topic, or the
+learner's own question). Encyclopedias and science sites (Wikipedia, Britannica, NASA, NIH, Khan Academy, …) are
+preferred, not forced, so unusual topics still find something. Gemini writes the narration from those facts and names
+the ones it used; they appear under the level in the chat as clickable sources. Results are cached in
+`deepzoom_cache/`, so a rehearsed demo path costs no credits. Without the key, or if Tavily fails, levels are planned
+exactly as before.
+
 ## Run
 
 Needs only Python 3 (no packages).
@@ -95,11 +106,12 @@ Keys come from the environment, a `.env` file next to the script, or are asked i
 ```
 ESPRESSO_API_KEY=...
 GEMINI_API_KEY=...
-GRADIUM_API_KEY=...      # only used with DEEPZOOM_VOICE=gradium
+GRADIUM_API_KEY=...      # optional: Gradium voice + speech recognition (else the browser's)
+TAVILY_API_KEY=...       # optional: web facts + sources for every level
 ```
 
 Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
-for the interactive LIVE requests), `DEEPZOOM_VOICE` (default `browser`; `gradium` to narrate with Gradium),
+for the interactive LIVE requests), `DEEPZOOM_VOICE` (`browser` keeps the browser's voice even with a Gradium key),
 `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
 a browser tab on start).
 

@@ -1,6 +1,10 @@
 import {useEffect, useRef, useState} from "react";
 import {levelNumber, navigate, pickOption, pickWider, send} from "../app/controller";
 import {stopSpeak} from "../engine/narrator";
+import {meta} from "../engine/parts";
+import {currentSvg} from "../engine/stage";
+import {api} from "../lib/api";
+import {record, type Recording} from "../lib/recorder";
 import {goExperiment} from "../live/liveController";
 import type {Direction} from "../lib/types";
 import {msgUser, toast, useStore, type Msg} from "../store/store";
@@ -56,19 +60,31 @@ function Message({m}: {m: Msg}) {
 }
 
 /** The story is told in subtitles; the chat keeps a compact, clickable row per level with Gemini's check. */
+function host(url: string): string {
+  try { return new URL(url).hostname.replace(/^(www|en|m)\./, ""); } catch { return url; }
+}
+
 function LevelRow({nodeId}: {nodeId: string}) {
   const n = useStore(s => s.nodes[nodeId]), cur = useStore(s => s.cur);
   if (!n) return null;
   const v = n.verify;
+  const open = () => { if (n.id !== cur && n.svg) navigate(n.id); };
   return (
-    <button className="lvl" onClick={() => { if (n.id !== cur && n.svg) navigate(n.id); }}>
+    <div className="lvl" role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === "Enter") open(); }}>
       <div className="r"><span className="k"><Icon name={n.picture_kind || "diagram"} /></span><b>{n.title}</b><small>level {levelNumber(n)}</small></div>
       {v === "pending" && <span className="badge vb">Fact-checking picture…</span>}
       {v && v !== "pending" && (v.ok
         ? <span className="badge vb ok"><Icon name="check" />Picture fact-checked by Gemini</span>
         : <span className="badge vb warn"><Icon name="warn" />Gemini flagged possible issues</span>)}
       {v && v !== "pending" && !v.ok && <ul className="issues">{v.issues.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-    </button>
+      {!!n.sources?.length && (
+        <div className="srcs"><Icon name="globe" />Sources:
+          {n.sources.map(s => (
+            <a key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title} onClick={e => e.stopPropagation()}>{host(s.url)}</a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -95,11 +111,46 @@ type SR = {lang: string; interimResults: boolean; start(): void; stop(): void; o
 const SRClass = (window as unknown as {SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR}).SpeechRecognition
   || (window as unknown as {webkitSpeechRecognition?: new () => SR}).webkitSpeechRecognition;
 
+/** Words Gradium should expect: the labels in the picture on screen, plus our commands. */
+function sttWords(): string[] {
+  const svg = currentSvg(), out = new Set(["zoom", "experiment", "experiments", "Deep"]);
+  if (svg) meta(svg).labels.forEach(l => l.label.split(/[^\p{L}\p{N}'-]+/u).forEach(w => { if (w.length > 2) out.add(w); }));
+  return [...out].slice(0, 120);
+}
+
 function Composer() {
   const [text, setText] = useState("");
   const [rec, setRec] = useState<SR | null>(null);
+  const [g, setG] = useState<"idle" | "listening" | "transcribing">("idle");   // Gradium microphone
+  const recording = useRef<Recording | null>(null), level = useRef<HTMLSpanElement>(null);
+  const stt = useStore(s => s.stt);
   const submit = (t = text) => { if (!t.trim()) return; setText(""); send(t); };
-  const mic = () => {
+  const finish = async () => {
+    const r = recording.current; if (!r) return;
+    recording.current = null; setG("transcribing");
+    try {
+      const audio = await r.stop();
+      if (!audio) { toast("Didn’t hear anything — try again"); return; }
+      const said = (await api.stt(audio, sttWords())).trim();
+      if (said) submit(said); else toast("Couldn’t make that out — try again");
+    } catch (e) { toast("Speech recognition failed: " + (e as Error).message); }
+    finally { setG("idle"); }
+  };
+  useEffect(() => () => recording.current?.cancel(), []);
+  const mic = async () => {
+    if (stt) {
+      if (g === "listening") { finish(); return; }
+      if (g !== "idle") return;
+      stopSpeak();
+      try {
+        recording.current = await record({
+          onLevel: v => { if (level.current) level.current.style.transform = `scale(${1 + v * 0.6})`; },
+          onAutoStop: () => { finish(); },
+        });
+        setG("listening");
+      } catch { toast("Microphone not available — allow it in the browser"); }
+      return;
+    }
     if (rec) { rec.stop(); return; }
     if (!SRClass) return;
     stopSpeak();
@@ -114,8 +165,14 @@ function Composer() {
   };
   return (
     <form className="composer" onSubmit={e => { e.preventDefault(); submit(); }}>
-      <input id="ta" value={text} onChange={e => setText(e.target.value)} placeholder="Ask anything, or type “zoom in”…" autoComplete="off" />
-      {SRClass && <button type="button" className={"ib" + (rec ? " rec" : "")} title="Speak" onClick={mic}><Icon name="mic" /></button>}
+      <input id="ta" value={text} onChange={e => setText(e.target.value)} autoComplete="off" disabled={g !== "idle"}
+        placeholder={g === "listening" ? "Listening… ask your question (Gradium)" : g === "transcribing" ? "Gradium is writing it down…" : "Ask anything, or type “zoom in”…"} />
+      {(stt || SRClass) && (
+        <button type="button" className={"ib" + (rec || g === "listening" ? " rec" : "") + (g === "transcribing" ? " busy" : "")}
+          title={stt ? (g === "listening" ? "Stop and send" : "Speak (Gradium)") : "Speak"} onClick={mic}>
+          {g === "listening" && <span className="lvl-ring" ref={level} />}<Icon name="mic" />
+        </button>
+      )}
       <button className="ib send" title="Send"><Icon name="send" /></button>
     </form>
   );

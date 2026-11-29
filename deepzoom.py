@@ -11,9 +11,10 @@ integrates it (RK4) and moves the parts. Grab parts with the mouse, tune sliders
 
 Run:  python3 deepzoom.py        then open the printed http://localhost:... address
 Keys:  ESPRESSO_API_KEY, GEMINI_API_KEY — from the environment, from a .env file next to this script,
-       or asked in the terminal. Narration uses the browser's built-in voice; set DEEPZOOM_VOICE=gradium
-       (plus GRADIUM_API_KEY) to use Gradium instead.
-Optional: GEMINI_MODEL (default gemini-4-neon), GRADIUM_VOICE_ID, PORT (default 8020).
+       or asked in the terminal. With GRADIUM_API_KEY the narrator speaks with Gradium and the microphone uses Gradium
+       speech recognition; DEEPZOOM_VOICE=browser keeps the browser's built-in voice.
+Optional: TAVILY_API_KEY (web facts + sources for every level), GEMINI_MODEL (default gemini-4-neon), GRADIUM_VOICE_ID,
+          PORT (default 8020).
 """
 import base64
 import hashlib
@@ -29,7 +30,7 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
 from exprcheck import EXPR_HELP
@@ -41,6 +42,13 @@ ESPRESSO_URL = os.environ.get("ESPRESSO_API_URL",
                               "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1/chat/completions")
 GEMINI_BASE = os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta")
 GRADIUM_URL = os.environ.get("GRADIUM_TTS_URL", "https://api.gradium.ai/api/speech/tts")
+GRADIUM_STT_URL = os.environ.get("GRADIUM_STT_URL", "https://api.gradium.ai/api/speech/asr")
+TAVILY_URL = os.environ.get("TAVILY_API_URL", "https://api.tavily.com/search")
+# Tavily prefers these when they have the topic (a hard filter would leave odd topics with nothing)
+TRUSTED = ["wikipedia.org", "britannica.com", "nasa.gov", "nih.gov", "ncbi.nlm.nih.gov", "khanacademy.org", "nationalgeographic.com",
+           "sciencedirect.com", "nature.com", "si.edu", "noaa.gov", "usgs.gov", "who.int", "bbc.co.uk", "openstax.org",
+           "physics.info", "hyperphysics.phy-astr.gsu.edu", "chem.libretexts.org", "bio.libretexts.org", "phys.libretexts.org",
+           "smithsonianmag.com", "scientificamerican.com", "esa.int", "cern.ch", "metoffice.gov.uk", "history.com", "worldhistory.org"]
 KEYS = {}
 NO_THINKING_LEVEL = {}
 LIVE_THINKING = os.environ.get("GEMINI_LIVE_THINKING", "low")   # set to "high" for slower, more careful models
@@ -356,6 +364,95 @@ def espresso(prompt):
     return svg, False
 
 
+def api_stt(audio, words):
+    """Speech to text with Gradium: a short WAV from the microphone -> {"text"}. `words` (the labels in the current
+    picture) are boosted so "left ventricle" comes back right."""
+    if not KEYS.get("stt"):
+        raise ApiError(400, "Gradium speech recognition needs GRADIUM_API_KEY")
+    if not audio:
+        raise ApiError(400, "No audio")
+    cfg = {"language": "en", "delay_in_frames": 16}
+    kw = []
+    for w in words:
+        w = re.sub(r"[^\w'\-]", "", w)[:40]
+        for v in (w, w.lower(), w.capitalize()):
+            if len(v) > 2 and v not in kw:
+                kw.append(v)
+    if kw:
+        cfg["keywords"] = {"words": kw[:300], "boost": 3}
+    req = urllib.request.Request(f"{GRADIUM_STT_URL}?{urlencode({'json_config': json.dumps(cfg)})}", data=audio,
+                                 headers={"x-api-key": KEYS["stt"], "Content-Type": "audio/wav"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            lines = r.read().decode(errors="replace").splitlines()
+    except urllib.error.HTTPError as e:
+        raise ApiError(e.code, "Gradium: " + e.read().decode(errors="replace")[:200])
+    except Exception as e:
+        raise ApiError(504, f"Gradium: {e}")
+    parts = []
+    for line in lines:
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("type") == "text" and m.get("text"):
+            parts.append(str(m["text"]).strip())
+        elif m.get("type") == "error":
+            raise ApiError(502, "Gradium: " + str(m.get("message", ""))[:200])
+    return {"text": " ".join(" ".join(parts).split())}
+
+
+def tavily(query):
+    """Web facts for one level: [{title, url, content}], cached on disk. Returns [] without a key or when Tavily fails,
+    so a level is never blocked by the search."""
+    query = " ".join(str(query or "").split())[:380]
+    if not KEYS.get("tavily") or not query:
+        return []
+    f = CACHE / ("tavily_" + hashlib.sha1(query.lower().encode()).hexdigest()[:20] + ".json")
+    if f.exists():
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    body = {"query": query, "search_depth": "basic", "max_results": 5, "chunks_per_source": 2,
+            "include_domains": TRUSTED, "include_domains_mode": "prefer"}
+    headers = {"Authorization": f"Bearer {KEYS['tavily']}"}
+    try:
+        try:
+            raw, _ = post(TAVILY_URL, body, headers, 15)
+        except ApiError as e:
+            if e.status != 400:
+                raise
+            body.pop("include_domains"); body.pop("include_domains_mode")   # older API without "prefer": plain search
+            raw, _ = post(TAVILY_URL, body, headers, 15)
+        results = json.loads(raw).get("results") or []
+    except (ApiError, ValueError) as e:
+        print(f"Tavily: {e} (continuing without web facts)")
+        return []
+    out = [{"title": str(r.get("title") or "")[:140], "url": str(r.get("url") or ""), "content": " ".join(str(r.get("content") or "").split())[:900]}
+           for r in results if isinstance(r, dict) and str(r.get("url") or "").startswith("http") and r.get("content")][:5]
+    if out:
+        f.write_text(json.dumps(out), encoding="utf-8")
+    return out
+
+
+def search_query(req, kind, value):
+    """What to look up for a level: the topic, the clicked part in its topic, or the learner's own question."""
+    topic, current = str(req.get("topic") or "").strip()[:120], str(req.get("current") or "").strip()[:120]
+    path = [str(p) for p in (req.get("path") or [])][-1:]
+    if kind == "start":
+        return value or topic
+    if kind == "wider":
+        return f"{value} {current}"
+    if kind == "question":
+        return f"{value} ({topic})" if topic and topic.lower() not in value.lower() else value
+    words = []   # part / option: anchor the name in where we are, without saying the same thing twice
+    for piece in (value.split(" — ")[0], path[0] if path else "", topic):
+        if piece and piece.lower() not in " ".join(words).lower():
+            words.append(piece)
+    return " ".join(words)
+
+
 def path_text(path):
     return " > ".join(path) if path else "(nothing yet)"
 
@@ -382,6 +479,11 @@ def api_level(req):
     user = (f"TOPIC: {req.get('topic', '')}\nPATH SO FAR: {path_text(req.get('path'))}\n"
             f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}\n"
             f"{depth_line}")
+    facts = tavily(search_query(req, kind, value))
+    if facts:
+        user += ("\n\nWEB FACTS (fresh web search; base the narration and the numbers on these and prefer them over memory; never "
+                 "contradict them; leave out anything they disagree on). Also add to your JSON: \"sources\": [the numbers of the "
+                 "facts you actually used].\n" + "\n".join(f"[{i + 1}] {x['title']} ({x['url']}): {x['content']}" for i, x in enumerate(facts)))
     lvl = gemini(SYSTEM_LEVEL, [{"text": user}])
     for k in ("title", "narration", "picture_prompt"):
         if not lvl.get(k):
@@ -392,6 +494,15 @@ def api_level(req):
     lvl["wider"] = [d for d in (lvl.get("wider") or []) if isinstance(d, dict) and d.get("title")][:2]
     lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
     lvl["subject"] = str(lvl.get("subject") or "").strip()[:80]
+    used = []
+    for n in lvl.get("sources") or []:
+        try:
+            i = int(n) - 1
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < len(facts) and facts[i] not in used:
+            used.append(facts[i])
+    lvl["sources"] = [{"title": x["title"], "url": x["url"]} for x in used]
     return lvl
 
 
@@ -999,7 +1110,7 @@ class Handler(BaseHTTPRequestHandler):
                     ctype += "; charset=utf-8"
                 return self._send(200, f.read_bytes(), ctype)
         if path == "/api/config":
-            return self._send(200, {"gradium": bool(KEYS.get("gradium")),
+            return self._send(200, {"gradium": bool(KEYS.get("gradium")), "stt": bool(KEYS.get("stt")), "tavily": bool(KEYS.get("tavily")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})
         self._send(404, {"error": "not found"})
 
@@ -1013,6 +1124,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Bad Content-Length"})
         if size < 0 or size > MAX_BODY:
             return self._send(413, {"error": "Request is too large"})
+        if path == "/api/stt":   # raw WAV body, not JSON
+            t0 = time.time()
+            try:
+                words = (parse_qs(urlparse(self.path).query).get("kw") or [""])[0].split(",")[:150]
+                res = api_stt(self.rfile.read(size), [w for w in words if w])
+                print(f"200 {path:<12} {time.time() - t0:5.1f}s  {res['text'][:60]}")
+                return self._send(200, res)
+            except ApiError as e:
+                print(f"{e.status} {path:<12} {time.time() - t0:5.1f}s  {e}")
+                return self._send(e.status if 400 <= e.status < 600 else 502, {"error": str(e)})
         try:
             req = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
@@ -2987,8 +3108,12 @@ def load_dotenv():
 
 
 def use_gradium():
-    """Narration uses the browser's built-in voice unless DEEPZOOM_VOICE=gradium."""
-    return os.environ.get("DEEPZOOM_VOICE", "browser").strip().lower() == "gradium"
+    """Narrate with Gradium when GRADIUM_API_KEY is set. DEEPZOOM_VOICE=browser forces the browser's built-in voice,
+    DEEPZOOM_VOICE=gradium asks for the key if it is missing."""
+    choice = os.environ.get("DEEPZOOM_VOICE", "").strip().lower()
+    if choice:
+        return choice == "gradium"
+    return bool(os.environ.get("GRADIUM_API_KEY", "").strip())
 
 
 def main():
@@ -3022,6 +3147,8 @@ def main():
                 asked[env] = KEYS[name]
         if not KEYS[name] and not optional:
             raise SystemExit(f"{env} is required.")
+    KEYS["stt"] = KEYS.get("gradium") or os.environ.get("GRADIUM_API_KEY", "").strip()   # microphone, even with the browser voice
+    KEYS["tavily"] = os.environ.get("TAVILY_API_KEY", "").strip()   # optional: web facts and sources for every level
     if asked and input("Save these keys to .env next to this script for next time? [y/N] ").strip().lower() == "y":
         with open(HERE / ".env", "a", encoding="utf-8") as f:
             f.writelines(f"{k}={v}\n" for k, v in asked.items())
@@ -3029,7 +3156,7 @@ def main():
 
     url = f"http://localhost:{server.server_address[1]}"
     print(f"wonderflow → {url}   model: {os.environ.get('GEMINI_MODEL', 'gemini-4-neon')}   "
-          f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   Ctrl+C to stop")
+          f"voice: {'Gradium' if KEYS['gradium'] else 'browser'}   mic: {'Gradium' if KEYS['stt'] else 'browser'}   facts: {'Tavily' if KEYS['tavily'] else 'model only'}   Ctrl+C to stop")
     if (WEB_DIST / "index.html").is_file():
         print(f"UI: React app from web/dist (classic page: {url}/classic)")
     else:

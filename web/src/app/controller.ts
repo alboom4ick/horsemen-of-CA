@@ -47,7 +47,7 @@ export async function go(action: Action, rect?: DOMRect | null) {
   addNode({id, parent: parent?.id ?? null, children: {}, via: action.type === "wider" ? "out" : action.type, viaText: action.value,
            title: action.value.split(" — ")[0].slice(0, 40), state: "planning"});
   if (parent) setChild(parent.id, ckey, id);
-  status(action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
+  status(get().tavily ? "Checking sources and planning…" : action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
   const typing = msgTyping();
   try {
     const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth});

@@ -8,7 +8,8 @@ interactive simulation. Built at Big Berlin Hack (F13 track).
 - **F13 Espresso** draws every level as labelled vector art (drawings, textbook diagrams, charts, maps).
 - **Gemini** plans each level, writes the narration and an exact picture prompt, fact-checks every finished picture,
   and — in LIVE mode — turns the picture into a mathematical model and changes it when you ask "what if…".
-- **Gradium** narrates (falls back to the browser voice without a key); narration is shown as subtitles.
+- The **browser's built-in voice** narrates; narration is shown as subtitles. Gradium is optional
+  (`DEEPZOOM_VOICE=gradium` plus `GRADIUM_API_KEY`).
 
 ## Explore
 
@@ -94,11 +95,12 @@ Keys come from the environment, a `.env` file next to the script, or are asked i
 ```
 ESPRESSO_API_KEY=...
 GEMINI_API_KEY=...
-GRADIUM_API_KEY=...      # optional
+GRADIUM_API_KEY=...      # only used with DEEPZOOM_VOICE=gradium
 ```
 
 Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
-for the interactive LIVE requests), `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
+for the interactive LIVE requests), `DEEPZOOM_VOICE` (default `browser`; `gradium` to narrate with Gradium),
+`GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
 a browser tab on start).
 
 ### Tests

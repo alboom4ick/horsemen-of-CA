@@ -42,3 +42,12 @@ class CompilePhysics(unittest.TestCase):
         from explainer import SpecError
         s = load("pendulum"); s["presets"][0]["set"] = {"theta": 1}
         with self.assertRaisesRegex(SpecError, "theta"): compile_to_simspec(s)
+
+    def test_validate_spec_malformed_presets_particles(self):
+        keys = ["pivot", "string", "bob"]
+        for key, bad in (("presets", [{"label": "x", "set": [1]}]),
+                         ("particles", [{"part": None, "count_from": ["theta"]}]),
+                         ("particles", [{"part": ["bob"], "count_from": "theta"}])):
+            sim = compile_to_simspec(load("pendulum")); sim[key] = bad
+            with self.assertRaises(ValueError): deepzoom.validate_spec(sim, keys, strict=True)
+            self.assertEqual(deepzoom.validate_spec(sim, keys, strict=False)[key], [])

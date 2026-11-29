@@ -671,7 +671,8 @@ def validate_spec(spec, part_keys, strict=True):
     param_ids = {p["id"] for p in out["params"]}
     out["presets"] = []
     for pr in items("presets", 6):
-        sets = {k: num(v) for k, v in (pr.get("set") or {}).items() if isinstance(pr.get("set"), dict)}
+        raw = pr.get("set") if isinstance(pr.get("set"), dict) else {}
+        sets = {k: num(v) for k, v in raw.items()}
         if not sets or any(k not in param_ids or v is None for k, v in sets.items()):
             drop(f"preset '{pr.get('label')}' must set numeric values for param ids only")
             sets = {k: v for k, v in sets.items() if k in param_ids and v is not None}
@@ -681,7 +682,8 @@ def validate_spec(spec, part_keys, strict=True):
     out["particles"] = []
     for pt in items("particles", 6):
         part = pt.get("part")
-        if (part is not None and part not in keys) or pt.get("count_from") not in state_ids:
+        cf = pt.get("count_from")
+        if (part is not None and not (isinstance(part, str) and part in keys)) or not (isinstance(cf, str) and cf in state_ids):
             drop(f"particles need a PARTS key (or null) and a state id in 'count_from', got '{part}' / '{pt.get('count_from')}'")
             continue
         out["particles"].append({"part": part, "count_from": pt["count_from"], "color": color(pt.get("color"), "#B5432F"),

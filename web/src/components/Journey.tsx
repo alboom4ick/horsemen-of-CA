@@ -3,8 +3,9 @@ import {navigate} from "../app/controller";
 import type {LevelNode} from "../lib/types";
 import {svgThumb} from "../lib/util";
 import {chain, useStore} from "../store/store";
+import {Icon} from "./Icon";
 
-/* Journey map: a node editor in the style of DaVinci Resolve.
+/* Journey map: a node map of every picture, drawn as light cards like the rest of the app.
    Tidy tree left -> right: depth is the column, leaves take rows, a parent sits in the middle of its children. */
 const NW = 172, NH = 132, GX = 64, GY = 22;
 const VIA: Record<string, string> = {start: "topic", part: "label", option: "zoom in", question: "question", out: "zoom out", experiment: "experiment"};
@@ -86,11 +87,14 @@ export function Journey() {
   return (
     <div id="journey">
       <div className="jhead">
-        <b>Journey</b><span className="jsub">node map</span>
-        <span className="leg"><i className="l-part" />label</span><span className="leg"><i className="l-option" />zoom in</span>
-        <span className="leg"><i className="l-question" />question</span><span className="leg"><i className="l-out" />zoom out</span>
-        <span className="sp" /><span id="gcount">{ids.length ? `${ids.length} node${ids.length > 1 ? "s" : ""}` : ""}</span>
-        <button title="Fit all nodes" onClick={fit}>Fit</button><button title="Hide" onClick={toggle}>▾</button>
+        <span className="jt"><Icon name="journey" />Journey</span>
+        <span className="legs">
+          <span className="leg"><i className="l-part" />label</span><span className="leg"><i className="l-option" />zoom in</span>
+          <span className="leg"><i className="l-question" />question</span><span className="leg"><i className="l-out" />zoom out</span>
+        </span>
+        <span className="sp" /><span id="gcount">{ids.length ? `${ids.length} step${ids.length > 1 ? "s" : ""}` : ""}</span>
+        <button className="jbtn" title="Fit all steps" onClick={fit}>Fit</button>
+        <button className="jbtn ic" title="Hide the journey map" aria-label="Hide the journey map" onClick={toggle}><Icon name="chevron" className="i down" /></button>
       </div>
       <div id="gview" ref={view}
         onPointerDown={e => { if ((e.target as Element).closest(".gn")) return; G.current.drag = {x: e.clientX - G.current.tx, y: e.clientY - G.current.ty}; view.current!.setPointerCapture(e.pointerId); view.current!.classList.add("grab"); }}
@@ -115,10 +119,10 @@ export function Journey() {
                 <i className="port in" /><i className="port out" />
                 <div className="gh">
                   <span className="num">{String(order.indexOf(id) + 1).padStart(2, "0")}</span><span className="t">{n.title}</span>
-                  {v && v !== "pending" && (v.ok ? <span className="vok" title="Fact-checked by Gemini">✓</span> : <span className="vwarn" title="Gemini flagged issues">⚠</span>)}
+                  {v && v !== "pending" && (v.ok ? <span className="vok" title="Fact-checked by Gemini"><Icon name="check" /></span> : <span className="vwarn" title="Gemini flagged possible issues"><Icon name="info" /></span>)}
                 </div>
                 <div className="gthumb">{n.svg ? <Thumb svg={n.svg} /> : <span className="gwait">{n.state === "planning" ? "Planning…" : "Drawing…"}</span>}</div>
-                <div className="gf"><span className={"via via-" + n.via}>{VIA[n.via] ?? n.via}</span><span className="kind">{n.picture_kind || ""}</span></div>
+                <div className="gf"><span className={"via via-" + n.via}><i />{VIA[n.via] ?? n.via}</span><span className="kind">{n.picture_kind || ""}</span></div>
               </div>
             );
           })}

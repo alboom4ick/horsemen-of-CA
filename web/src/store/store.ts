@@ -3,6 +3,7 @@
 import {create} from "zustand";
 import type {Depth, Direction, ExperimentOption, ExplainerSkeleton, LevelNode} from "../lib/types";
 import type {SessionMeta} from "../app/sessions";
+import type {Educator} from "../lib/educator";
 
 export type Msg =
   | {id: number; t: "user" | "note" | "err" | "whatif"; text: string}
@@ -40,6 +41,8 @@ export interface AppState {
   stt: boolean;
   model: string;
   depth: Depth;                 // how much detail new levels and explainers get (saved with the chat)
+  educator: Educator | null;    // this browser's educator verification, as the server reports it
+  verifyOpen: boolean;          // the "Verify as educator" dialog
   journeyOpen: boolean;
   messages: Msg[];
   status: {text: string; t0: number} | null;
@@ -58,6 +61,7 @@ let msgSeq = 0;
 export const useStore = create<AppState>(() => ({
   topic: null, nodes: {}, order: [], cur: null, busy: false, seq: 0, started: false,
   voice: true, gradium: false, tavily: false, stt: false, model: "", depth: "moderate", journeyOpen: true,
+  educator: null, verifyOpen: false,
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},

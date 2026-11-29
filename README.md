@@ -129,6 +129,20 @@ It is not part of `discover`.
 
 Keys never reach the browser. `/api/*` has a request size limit and a per-address rate limit.
 
+### Educator verification
+
+Professors and experts click **Verify as educator**, enter their work or institutional email and type the code
+Vonage Verify sends to it. Study flows they make then show `✔ Verified · <institution>` — the institution only,
+never the person's name.
+
+- University domains (open [Hipo list](https://github.com/Hipo/university-domains-list), `data/university_domains.json`)
+  are verified at once, subdomains included. Other work domains wait for review; free mail providers are refused.
+- Keys in `.env`: `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `VONAGE_BRAND`; optional `VONAGE_CODE_LENGTH` (6),
+  `VERIFY_MAX_PER_HOUR` (3 codes per address per hour), `VONAGE_VERIFY_URL`.
+- Records live in `deepzoom_data/verifications.json` (git-ignored: it holds emails). The browser keeps only an opaque
+  token; the server stores its hash and is the only judge of who is verified.
+- Review pending addresses: `python3 verification.py pending`, then `approve <id> [institution name]` or `reject <id>`.
+
 ## Frontend: React + TypeScript (`web/`)
 
 **Brand.** wonderflow is blue (`#0047FF`) and white; the logo, wordmark and the liquid-glass start-screen background

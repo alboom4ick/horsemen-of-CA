@@ -4,6 +4,8 @@
 
 # generated pictures and caches
 deepzoom_cache/
+# verifier records (contain emails): never commit
+deepzoom_data/
 espresso_history/
 whale_bench/
 

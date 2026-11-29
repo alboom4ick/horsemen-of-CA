@@ -8,6 +8,7 @@ import {stopLive} from "./live/liveController";
 import {useStore} from "./store/store";
 import {Chat} from "./components/Chat";
 import {ErrorBoundary} from "./components/ErrorBoundary";
+import {Intro} from "./components/Intro";
 import {Journey} from "./components/Journey";
 import {Stage} from "./components/Stage";
 import {TopBar} from "./components/TopBar";
@@ -32,6 +33,7 @@ export function App() {
       </section>
       <ErrorBoundary what="chat"><Chat /></ErrorBoundary>
       <Toast />
+      <Intro />
     </>
   );
 }
@@ -51,6 +53,7 @@ function Toast() {
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (useStore.getState().introOpen) return;   // the intro handles its own keys
       const el = document.activeElement as HTMLElement | null, tag = el?.tagName || "";
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
       // Space on a focused control presses it (Build it, an option, New chat, the depth radios), never the narrator

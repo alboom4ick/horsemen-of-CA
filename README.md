@@ -13,6 +13,13 @@ interactive simulation. Built at Big Berlin Hack (F13 track).
   picture boosted so part names come back right. Without `GRADIUM_API_KEY` the browser's built-in voice and speech
   recognition are used.
 
+## First visit
+
+On the first visit the app blurs and a story window explains wonderflow: what it is, who it is for, and a one-minute
+screen recording of how to use it (three dots switch the slides; pictures advance on their own, holding one pauses it).
+It opens again from **▶ What is wonderflow?** on the start screen. The pictures and the video live in `web/src/assets/`
+(`intro-*.webp`, `how-to.mp4`).
+
 ## Explore
 
 Click any label to zoom into it, type `zoom in` for the level's 3 directions, `zoom out` to go back, or ask a

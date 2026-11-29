@@ -52,6 +52,7 @@ export interface AppState {
   sessionId: string | null;     // the chat on screen (null until a topic or experiment starts)
   sessions: SessionMeta[];      // chat history, newest first
   historyOpen: boolean;
+  introOpen: boolean;           // the first-visit story window (what, who, how)
 }
 
 let msgSeq = 0;
@@ -62,7 +63,7 @@ export const useStore = create<AppState>(() => ({
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},
-  sessionId: null, sessions: [], historyOpen: false,
+  sessionId: null, sessions: [], historyOpen: false, introOpen: false,
 }));
 
 const set = useStore.setState, get = useStore.getState;

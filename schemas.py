@@ -65,7 +65,8 @@ DIRECTION = obj({"title": STR, "teaser": STR, "kind": enum(KINDS)})
 
 LEVEL = obj({"lens": STR, "title": STR, "subject": STR, "narration": STR, "picture_kind": enum(KINDS),
              "picture_prompt": STR, "zoom_targets": arr(STR), "directions": arr(DIRECTION, 3, 3),
-             "wider": arr(DIRECTION, 2, 2), "contains_label": STR})
+             "wider": arr(DIRECTION, 2, 2), "contains_label": STR,
+             "sources": arr(NUM)})   # numbers of the Tavily WEB FACTS the narration used ([] without facts)
 
 
 def options(n):

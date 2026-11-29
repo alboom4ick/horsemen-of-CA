@@ -116,7 +116,8 @@ class NothingIsLost(unittest.TestCase):
         lvl = {"lens": "biology: the heart", "title": "The heart", "subject": "the human heart", "narration": "Hi.",
                "picture_kind": "diagram", "picture_prompt": "a labelled diagram of the human heart",
                "zoom_targets": ["Aorta"], "directions": [{"title": "Valves", "teaser": "x", "kind": "diagram"}] * 3,
-               "wider": [{"title": "Chest", "teaser": "y", "kind": "drawing"}] * 2, "contains_label": ""}
+               "wider": [{"title": "Chest", "teaser": "y", "kind": "drawing"}] * 2, "contains_label": "",
+               "sources": [1, 3]}   # the Tavily facts it used: a field the schema leaves out, Gemini silently drops
         self.assertEqual((keep(schemas.LEVEL, lvl), violations(schemas.LEVEL, lvl)), (lvl, []))
         self.assertEqual(violations(schemas.LEVEL, {**lvl, "directions": lvl["directions"][:2]}),
                          ["$.directions: 2 items, allowed 3..3"])

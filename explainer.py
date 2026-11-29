@@ -18,6 +18,12 @@ LABEL_LIMITS = {"objects": 40, "quantities": 40, "controls": 40, "processes": 60
 LABEL_MAX = max(LABEL_LIMITS.values())
 REQUIRED_TOP = ("spec_version", "meta", "scope", "objects", "quantities", "processes")
 PROCESS_TYPES = ("dynamics", "reaction", "transport", "transition", "agents", "law", "event", "sequence")
+# Binding grammar shared with deepzoom.validate_spec (which imports these, so there is one source).
+TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
+STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
+BINDING_ATTRS = TRANSFORMS + STYLES
+MOVES = {"translateX": ("left", "right", "up", "down"), "translateY": ("left", "right", "up", "down"),
+         "rotate": ("left", "right", "up", "down", "clockwise", "counterclockwise")}
 
 # Size limits by depth. labels_*/words_* are for picture labels and level narration (used by a later task).
 LIMITS_BY_DEPTH = {
@@ -381,10 +387,23 @@ def _check_views(c):
         c.ref(f"views.particles[{i}].count_from", p.get("count_from"), c.quantities, "quantity")
         if p.get("in") is not None:
             c.ref(f"views.particles[{i}].in", p["in"], c.objects, "object")
-    if c.part_keys is not None:
-        for i, b in enumerate(_dicts(v.get("bindings"))):
-            if b.get("part") not in c.part_keys:
-                c.err(f"views.bindings[{i}].part: '{b.get('part')}' is not a part of the picture")
+    for i, b in enumerate(_dicts(v.get("bindings"))):
+        path = f"views.bindings[{i}]"
+        if c.part_keys is not None and b.get("part") not in c.part_keys:
+            c.err(f"{path}.part: '{b.get('part')}' is not a part of the picture")
+        attr = b.get("attr")
+        if attr not in BINDING_ATTRS:
+            c.err(f"{path}.attr: '{attr if attr is not None else ''}' is not allowed (use {', '.join(BINDING_ATTRS)})")
+            continue
+        if not isinstance(b.get("expr"), str) or not b["expr"].strip():
+            c.err(f"{path}.expr: every binding needs an expression string")
+        else:
+            c.expr(f"{path}.expr", b["expr"])
+        moves = b.get("increase_moves")
+        if moves is not None and moves not in MOVES.get(attr, ()):
+            allowed = MOVES.get(attr)
+            c.err(f"{path}.increase_moves: '{moves}' is not allowed for {attr}"
+                  + (f" (use {', '.join(allowed)})" if allowed else " (only translateX, translateY and rotate take it)"))
 
 
 def _check_narration_challenge(c):
@@ -845,6 +864,12 @@ COMPILE_RULES = [
     "Presets may set only param, bool or enum quantities.",
     "Widget pairing: drag needs a state quantity; slider, select and toggle need a param, enum or bool quantity.",
     "objects.part and every binding part must be a key from PARTS; with no PARTS, leave part out.",
+    'Each views.bindings entry is {"part": PARTS key, "attr": one of ' + ", ".join(BINDING_ATTRS)
+    + ', "expr": expression of declared ids, "origin": [x, y] in SVG units or center|top|bottom|left|right (for rotate '
+    'and scale), "increase_moves": left|right|up|down for translateX/translateY/rotate, or clockwise|counterclockwise '
+    'for rotate (the screen direction the part moves when the quantity grows)}. "attr" is required and spelled exactly '
+    'as listed. Example: {"part": "bob", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], '
+    '"increase_moves": "right"}.',
     "scope.excludes terms (case-insensitive, as whole words) may not appear in any label (objects, quantities, processes), narration text, "
     "process name or say.",
     "Every reactant, product and transported species needs a count quantity (role count) whose 'of' is that object "

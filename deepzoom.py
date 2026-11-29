@@ -500,8 +500,7 @@ def api_tts(req):
 # ----------------------------------------------------------------------------------------------
 from exprcheck import FUNCS, RESERVED, TOKEN, IDENT, check_expr  # noqa: E402,F401
 COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
-TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
-STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
+TRANSFORMS, STYLES = explainer.TRANSFORMS, explainer.STYLES   # one source for the binding grammar
 ORIGINS = ("center", "top", "bottom", "left", "right")
 WIDGETS = ("slider", "toggle", "select", "stepper")
 MOTIONS = ("random_walk", "drift", "still")

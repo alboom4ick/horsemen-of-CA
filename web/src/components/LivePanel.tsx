@@ -103,7 +103,7 @@ export function LivePanel() {
           {ui.whatIf.map(w => <button key={w} onClick={() => { msgUser(w); whatIf(w); }}>{w}</button>)}
         </div>
         <div className="lv-foot">
-          <button className="mini" title="Ask Gemini to build the model again" onClick={() => bringToLife(true)}>↻ Rebuild model</button>
+          <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ Rebuild model</button>
           <button className="mini" title="Sliders back to the original values" onClick={resetAll}>Reset all</button>
         </div>
       </div>

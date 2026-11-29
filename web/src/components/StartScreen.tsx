@@ -4,6 +4,7 @@ import {goExperiment, LABS} from "../live/liveController";
 import {useStore} from "../store/store";
 import {openSession} from "../app/sessions";
 import {ago} from "./History";
+import {DepthSwitch} from "./DepthSwitch";
 import {Icon} from "./Icon";
 
 const EXAMPLES = ["a volcano", "the human eye", "a smartphone", "a honeybee", "the Roman Colosseum", "a black hole", "a tree", "the Moon"];
@@ -22,6 +23,7 @@ export function StartScreen() {
         <input ref={input} value={topic} onChange={e => setTopic(e.target.value)} placeholder="e.g. a volcano, the human eye, a smartphone…" autoComplete="off" />
         <button className="go">Explore <Icon name="arrowRight" /></button>
       </form>
+      <div className="depthline"><span>Depth</span><DepthSwitch /></div>
       <div className="examples">{EXAMPLES.map(x => <button key={x} className="chip" onClick={() => startTopic(x)}>{x}</button>)}</div>
       <div className="labline"><b>…or run an experiment.</b> Gemini designs it, Espresso draws it, you grab it and play.</div>
       <div className="examples labs">{LABS.map(x => <button key={x} className="chip lab" onClick={() => goExperiment(x)}>🧪 {x}</button>)}</div>

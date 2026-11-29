@@ -1,7 +1,7 @@
 // Global app state (zustand). React components read it with useStore(selector);
 // the controller and engines read/write it with useStore.getState() / setState().
 import {create} from "zustand";
-import type {Direction, ExperimentOption, LevelNode} from "../lib/types";
+import type {Depth, Direction, ExperimentOption, ExplainerSkeleton, LevelNode} from "../lib/types";
 import type {SessionMeta} from "../app/sessions";
 
 export type Msg =
@@ -9,7 +9,8 @@ export type Msg =
   | {id: number; t: "typing"}
   | {id: number; t: "level"; nodeId: string}
   | {id: number; t: "options"; nodeId: string; items: Direction[]; wider?: boolean}
-  | {id: number; t: "experiments"; items: ExperimentOption[]};
+  | {id: number; t: "experiments"; items: ExperimentOption[]}
+  | {id: number; t: "proposal"; nodeId: string; skeleton: ExplainerSkeleton; built?: boolean};
 type NewMsg = Msg extends infer M ? (M extends {id: number} ? Omit<M, "id"> : never) : never;
 
 export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; widget?: "slider" | "toggle" | "select" | "stepper"; options?: string[]; }
@@ -36,6 +37,7 @@ export interface AppState {
   voice: boolean;
   gradium: boolean;
   model: string;
+  depth: Depth;                 // how much detail new levels and explainers get (saved with the chat)
   journeyOpen: boolean;
   messages: Msg[];
   status: {text: string; t0: number} | null;
@@ -53,7 +55,7 @@ let msgSeq = 0;
 
 export const useStore = create<AppState>(() => ({
   topic: null, nodes: {}, order: [], cur: null, busy: false, seq: 0, started: false,
-  voice: true, gradium: false, model: "", journeyOpen: true,
+  voice: true, gradium: false, model: "", depth: "moderate", journeyOpen: true,
   messages: [], status: null, toast: null, hint: null, sub: null,
   player: {visible: false, playing: false, ended: false, rate: 1, ticks: []},
   live: {on: false, loading: false, playing: true, speed: 1, ui: null},
@@ -108,6 +110,9 @@ export function isAncestor(a: string, b: string | null): boolean {
   while (n && guard++ < 200) { if (n.id === a) return true; n = n.parent ? nodes[n.parent] : null; }
   return false;
 }
+
+/** The next level and the next proposal use this depth; nothing already built changes. */
+export function setDepth(depth: Depth) { set({depth}); }
 
 /* ---------- small UI bits ---------- */
 let toastN = 0;

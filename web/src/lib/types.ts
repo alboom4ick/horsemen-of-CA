@@ -131,6 +131,7 @@ export interface WhatIfResponse {
   spec: SimSpec;
   restart?: boolean;
   state?: Record<string, number>;
+  needs_approval?: string[];    // locked what-if: ids the approved explainer does not have
 }
 
 export type Depth = "basic" | "moderate" | "deep";

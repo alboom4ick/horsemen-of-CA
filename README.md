@@ -84,7 +84,7 @@ GEMINI_API_KEY=...
 GRADIUM_API_KEY=...      # optional
 ```
 
-Optional: `GEMINI_MODEL` (default `gemini-3.8-flash`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
+Optional: `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_LIVE_THINKING` (default `low`, the thinking level
 for the interactive LIVE requests), `GRADIUM_VOICE_ID`, `PORT` (default 8020), `DEEPZOOM_NO_BROWSER=1` (do not open
 a browser tab on start).
 

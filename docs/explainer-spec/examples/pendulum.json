@@ -1,0 +1,58 @@
+{
+  "spec_version": "1.0",
+  "meta": {"topic": "Simple pendulum", "title": "What sets a pendulum's beat", "domain": "physics", "level": "school", "language": "en"},
+  "learning_goals": [
+    "The period depends on length and gravity, not on mass",
+    "Small swings keep the same period; big swings get slower"
+  ],
+  "scope": {
+    "includes": ["swing of a point mass on a light string", "air damping", "gravity on other planets"],
+    "excludes": ["string stretch", "large-amplitude elliptic-integral formula", "double pendulum"],
+    "simplifications": ["The bob is a point mass", "The string has no mass and does not stretch", "Air drag is proportional to angular velocity"]
+  },
+  "objects": [
+    {"id": "pivot", "label": "Pivot", "kind": "body", "part": "pivot"},
+    {"id": "string", "label": "String", "kind": "body", "part": "string"},
+    {"id": "bob", "label": "Bob", "kind": "body", "part": "bob"}
+  ],
+  "quantities": [
+    {"id": "theta", "label": "Angle", "unit": "rad", "role": "state", "of": "bob", "init": 0.349},
+    {"id": "omega", "label": "Angular velocity", "unit": "rad/s", "role": "state", "of": "bob", "init": 0},
+    {"id": "g", "label": "Gravity", "unit": "m/s²", "role": "param", "value": 9.81, "min": 1, "max": 25},
+    {"id": "len", "label": "String length", "unit": "m", "role": "param", "value": 1, "min": 0.3, "max": 3},
+    {"id": "c", "label": "Air damping", "unit": "1/s", "role": "param", "value": 0.05, "min": 0, "max": 1},
+    {"id": "period", "label": "Period (small swings)", "unit": "s", "role": "derived", "expr": "2*pi*sqrt(len/g)"}
+  ],
+  "processes": [
+    {"id": "swing", "label": "Swinging", "type": "dynamics",
+     "equations": {"theta": "omega", "omega": "-(g/len)*sin(theta) - c*omega"}},
+    {"id": "big_swing", "label": "Very large swing", "type": "event",
+     "when": "abs(theta) > 1.5", "say": "That is a huge swing. The small-angle formula no longer holds."}
+  ],
+  "controls": [
+    {"quantity": "len", "widget": "slider"},
+    {"quantity": "g", "widget": "slider"},
+    {"quantity": "c", "widget": "slider"},
+    {"quantity": "theta", "widget": "drag", "label": "Pull the bob"}
+  ],
+  "presets": [
+    {"id": "earth", "label": "Earth", "set": {"g": 9.81}},
+    {"id": "moon", "label": "Moon", "set": {"g": 1.62}},
+    {"id": "jupiter", "label": "Jupiter", "set": {"g": 24.79}}
+  ],
+  "clock": {"unit": "s", "time_scale": 1},
+  "views": {
+    "bindings": [
+      {"part": "string", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"},
+      {"part": "bob", "attr": "rotate", "expr": "deg(theta)", "origin": [0, 0], "increase_moves": "right"}
+    ],
+    "trails": [{"part": "bob", "color": "#D97757"}],
+    "plots": [{"title": "Angle vs time", "series": ["theta"]}],
+    "readouts": ["period"]
+  },
+  "narration": [
+    {"at": "start", "say": "Pull the bob aside and let go. Try changing the length, then the gravity."}
+  ],
+  "challenge": {"goal": "Make the period exactly 2 seconds", "check": "abs(period - 2) < 0.03"},
+  "what_if": ["What if we were on the Moon?", "Make the string four times longer", "Remove the air"]
+}

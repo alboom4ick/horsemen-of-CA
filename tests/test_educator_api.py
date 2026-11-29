@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import deepzoom
-import verification as v
+import storage
 
 
 class FakeVonage:
@@ -23,9 +23,9 @@ class EducatorApi(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.fake = FakeVonage()
-        ctx = {"store": v.Store(Path(self.dir.name) / "v.json"), "client": self.fake,
-               "domains": {"hu-berlin.de": ["Humboldt Universität Berlin", "DE"]}, "pending": {}, "limit": 3}
-        self.patch = mock.patch.object(deepzoom, "educator_ctx", return_value=ctx)
+        self.ctx = {"store": storage.LocalBackend(Path(self.dir.name)), "client": self.fake,
+                    "domains": {"hu-berlin.de": ["Humboldt Universität Berlin", "DE"]}, "limit": 3}
+        self.patch = mock.patch.object(deepzoom, "educator_ctx", return_value=self.ctx)
         self.patch.start()
 
     def tearDown(self):
@@ -94,6 +94,23 @@ class EducatorApi(unittest.TestCase):
         with self.assertRaises(deepzoom.ApiError):
             deepzoom.api_educator_check({"request": r["request"], "code": "1"})
 
+    def test_pending_request_lives_in_storage(self):
+        r = self.start("A@hu-berlin.de")
+        self.assertEqual(self.ctx["store"].take_request(r["request"])["email"], "a@hu-berlin.de")
+        self.ctx["store"] = storage.LocalBackend(Path(self.dir.name))   # another server instance, same data
+        self.fake.results[(r["request"], "1")] = "ok"
+        self.assertEqual(deepzoom.api_educator_check({"request": r["request"], "code": "1"})["status"], "verified")
+        self.assertIsNone(self.ctx["store"].take_request(r["request"]))
+
+    def test_request_expires_after_ttl(self):
+        with mock.patch("time.time", return_value=50_000.0):
+            r = self.start("a@hu-berlin.de")
+        self.fake.results[(r["request"], "1")] = "ok"
+        with mock.patch("time.time", return_value=50_000.0 + deepzoom.PENDING_TTL + 1):
+            with self.assertRaises(deepzoom.ApiError) as e:
+                deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        self.assertEqual(e.exception.status, 410)
+
     def test_rate_limit(self):
         for _ in range(3):
             self.start("a@hu-berlin.de")
@@ -111,6 +128,21 @@ class EducatorApi(unittest.TestCase):
         for p in ("/api/educator/start", "/api/educator/check", "/api/educator/me"):
             self.assertIn(p, deepzoom.ROUTES)
         self.assertIs(deepzoom.ROUTES["/api/verify"], deepzoom.api_verify)   # picture fact-check untouched
+
+
+class ContextUsesStorage(unittest.TestCase):
+    def test_store_is_the_storage_backend(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(deepzoom.os.environ, {
+                "VONAGE_API_KEY": "k", "VONAGE_API_SECRET": "s", "STORAGE": "local", "DATA_DIR": d}):
+            storage.reset()
+            deepzoom.EDUCATOR.clear()
+            try:
+                ctx = deepzoom.educator_ctx()
+                self.assertIs(ctx["store"], storage.get())
+                self.assertNotIn("pending", ctx)
+            finally:
+                deepzoom.EDUCATOR.clear()
+                storage.reset()
 
 
 class NotConfigured(unittest.TestCase):

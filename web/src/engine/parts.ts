@@ -98,14 +98,25 @@ export function mapLabel(svg: SVGSVGElement, t: SVGTextElement): PartMap {
   return res;
 }
 
+/* Espresso often sets font, size and colour on a parent <g>; a clone moved to the top would lose them
+   (a different font drawn over the original looks like the label is written twice). Copy them over. */
+const KEEP = ["font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-anchor", "dominant-baseline",
+  "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray"];
+function copyStyle(from: Element, to: Element) {
+  const cs = getComputedStyle(from), st = (to as SVGElement).style;
+  KEEP.forEach(k => { const v = cs.getPropertyValue(k); if (v) st.setProperty(k, v); });
+}
 function cloneOnTop(svg: SVGSVGElement, layer: SVGGElement, el: Element, cls: string) {
   const c = el.cloneNode(true) as Element, m = rootMatrix(svg, el);
+  const src = [el, ...el.querySelectorAll("*")], dst = [c, ...c.querySelectorAll("*")];
+  src.forEach((x, i) => { if (dst[i]) copyStyle(x, dst[i]); });
   c.removeAttribute("id"); c.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
   c.setAttribute("transform", `matrix(${m.a},${m.b},${m.c},${m.d},${m.e},${m.f})`);
   c.classList.add(cls); layer.appendChild(c);
 }
 
-export function highlightPart(svg: SVGSVGElement, t: SVGTextElement, label: string) {
+/** `spoken`: lit by the narrator, not by the mouse — a softer dim and a plain name tag. */
+export function highlightPart(svg: SVGSVGElement, t: SVGTextElement, label: string, spoken = false) {
   clearHighlight(svg);
   let part: PartMap = {target: null, leader: null};
   try { part = mapLabel(svg, t); } catch { /* ignore */ }
@@ -113,19 +124,23 @@ export function highlightPart(svg: SVGSVGElement, t: SVGTextElement, label: stri
   if (part.target) cloneOnTop(svg, layer, part.target, "hl-target");
   if (part.leader) cloneOnTop(svg, layer, part.leader, "hl-leader");
   cloneOnTop(svg, layer, t, "hl-label");
-  svg.appendChild(layer); svg.classList.add("hl-on");
+  t.classList.add("hl-src");   // hide the original under the copy
+  svg.appendChild(layer); svg.classList.add("hl-on"); svg.classList.toggle("hl-spoken", spoken);
   const tip = dom.tip, vp = dom.vp; if (!tip || !vp) return;
   const r = t.getBoundingClientRect(), v = vp.getBoundingClientRect();
   tip.textContent = label;
-  const small = document.createElement("small");
-  small.textContent = part.target ? "click to zoom in" : "click to zoom in · part not found in picture";
-  tip.appendChild(small);
+  if (!spoken) {
+    const small = document.createElement("small");
+    small.textContent = part.target ? "click to zoom in" : "click to zoom in · part not found in picture";
+    tip.appendChild(small);
+  }
   tip.style.left = Math.min(v.width - 20, Math.max(20, r.left - v.left + r.width / 2)) + "px";
   tip.style.top = Math.max(8, r.top - v.top - 8) + "px";
   tip.classList.add("show");
 }
 export function clearHighlight(svg: SVGSVGElement) {
-  svg.querySelectorAll(".hl-layer").forEach(x => x.remove()); svg.classList.remove("hl-on");
+  svg.querySelectorAll(".hl-layer").forEach(x => x.remove()); svg.classList.remove("hl-on", "hl-spoken");
+  svg.querySelectorAll(".hl-src").forEach(x => x.classList.remove("hl-src"));
   dom.tip?.classList.remove("show");
 }
 

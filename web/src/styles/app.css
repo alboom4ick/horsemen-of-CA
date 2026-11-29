@@ -114,7 +114,9 @@ aside{width:400px;flex:none;background:var(--side);border-left:1px solid var(--b
 /* part highlight on label hover */
 .layer svg > *{transition:opacity .22s ease}
 .layer svg.hl-on > :not(.hl-layer){opacity:.22}
+.layer svg.hl-on.hl-spoken > :not(.hl-layer){opacity:.4}
 .hl-layer{pointer-events:none}
+.layer svg.hl-on .hl-src{opacity:0}
 .zp{cursor:pointer}
 .hl-target{filter:drop-shadow(0 0 5px rgba(217,119,87,.95)) drop-shadow(0 0 14px rgba(217,119,87,.55));animation:hlpulse 1.3s ease-in-out infinite}
 .hl-target,.hl-target *{stroke:#D97757!important;stroke-width:2.5px!important;vector-effect:non-scaling-stroke;stroke-opacity:1!important}

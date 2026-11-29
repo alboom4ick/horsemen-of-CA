@@ -4,6 +4,7 @@
    The seek bar shows a smoothed position, so it glides between the voice's coarse updates. */
 import {api} from "../lib/api";
 import {useStore} from "../store/store";
+import {clearSpoken, spokenAt} from "./spoken";
 
 const CPS = 15.5;                        // characters per second at 1x, used when we have to estimate
 export const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -51,7 +52,7 @@ export function stopSpeak() {
   speakId++; cancelAnimationFrame(raf); showSub(null);
   if (audio) { audio.pause(); audio = null; }
   N.seg++; try { speechSynthesis.cancel(); } catch { /* none */ }
-  N.playing = false; N.text = "";
+  N.playing = false; N.text = ""; clearSpoken();
   playerState({visible: false, playing: false});
 }
 
@@ -131,7 +132,7 @@ function tick() {
   else N.vis += (target - N.vis) * (1 - Math.exp(-dt / 0.12));
   if (N.scrubbing || N.ended) return;
   const i = idxAt(N.pos); if (i !== N.last) { N.last = i; showSub(N.parts[i]); }
-  emit(N.vis);
+  emit(N.vis); spokenAt(N.parts.join(" "), N.vis);
 }
 function durationS(): number { return N.mode === "audio" && audio && isFinite(audio.duration) ? audio.duration : N.total / CPS; }
 function emit(pos: number) {
@@ -141,7 +142,7 @@ function emit(pos: number) {
 function endN() {
   N.playing = false; N.ended = true; N.pos = N.vis = N.total;
   playerState({playing: false, ended: true}); emit(N.total);
-  setTimeout(() => { if (N.ended) showSub(null); }, 1800);
+  setTimeout(() => { if (N.ended) { showSub(null); clearSpoken(); } }, 1800);
 }
 
 export function playN() {

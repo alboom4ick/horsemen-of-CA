@@ -119,3 +119,19 @@ describe("fork", () => {
     expect(f.depth).toBe("moderate");
   });
 });
+
+import {galleryQuery, isVerifiedPath} from "./publish";
+describe("gallery", () => {
+  it("omits empty params and encodes values", () => {
+    expect(galleryQuery({})).toBe("");
+    expect(galleryQuery({subject: "", depth: "", cursor: ""})).toBe("");
+    expect(galleryQuery({subject: "earth", depth: "deep"})).toBe("?subject=earth&depth=deep");
+    expect(galleryQuery({cursor: "a b/c+d="})).toBe("?cursor=a%20b%2Fc%2Bd%3D");
+  });
+  it("recognises /verified", () => {
+    expect(isVerifiedPath("/verified")).toBe(true);
+    expect(isVerifiedPath("/verified/")).toBe(true);
+    expect(isVerifiedPath("/verifiedx")).toBe(false);
+    expect(isVerifiedPath("/")).toBe(false);
+  });
+});

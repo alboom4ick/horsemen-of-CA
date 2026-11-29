@@ -1,6 +1,6 @@
 // Typed client for the Python API (deepzoom.py). Every call is a JSON POST; errors carry the server's message.
 import type {
-  Action, PublishedFlow, PublishRequest, PublishResponse, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
+  Action, GalleryPage, PublishedFlow, PublishRequest, PublishResponse, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
   WhatIfResponse,
 } from "./types";
 import type {Educator} from "./educator";
@@ -69,6 +69,13 @@ export const api = {
   },
   publish: (b: PublishRequest) => post<PublishResponse>("/api/flows/publish", b),
   unpublish: (id: string, publisher_key: string) => post<{ok: boolean}>("/api/flows/unpublish", {id, publisher_key}),
+  /** One page of the verified gallery (the server names the continuation `next`). */
+  gallery: async (query: string): Promise<GalleryPage> => {
+    const r = await fetch("/api/flows" + query);
+    const d = await r.json().catch(() => ({error: r.statusText}));
+    if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
+    return d as GalleryPage;
+  },
   /** A published wonderflow; null when it doesn't exist (or was unpublished). */
   flow: async (id: string): Promise<PublishedFlow | null> => {
     const r = await fetch("/api/flows/" + encodeURIComponent(id));

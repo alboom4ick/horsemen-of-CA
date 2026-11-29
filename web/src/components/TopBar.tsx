@@ -29,6 +29,7 @@ export function TopBar() {
       <span className="sp" />
       {!shared && <EducatorButton />}
       {!shared && <DepthSwitch />}
+      <a className="tbtn" href="/verified" title="Browse wonderflows by verified educators">✔ <span>Verified</span></a>
       <PublishButton />
       <button className="tbtn" disabled={!cur || (shared && atRoot)} title="Zoom out to the previous level" onClick={zoomOut}><Icon name="zoomOut" />Zoom out</button>
       <button className={"tbtn" + (journeyOpen ? " on" : "")} title="Show or hide the journey map" onClick={() => useStore.setState({journeyOpen: !journeyOpen})}>

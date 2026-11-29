@@ -288,3 +288,24 @@ body.journey-closed #journey{height:0;margin-bottom:0;opacity:0;border:0}
 .shared-banner .sb-m{font-size:12px;color:var(--muted);margin-top:3px}
 .shared-banner .sb-m .forked{margin-left:0}
 .shared-banner p{margin:8px 0 10px;font-size:12.5px;color:var(--muted);line-height:1.4}
+
+/* verified gallery (/verified) */
+.verified-link{position:relative;z-index:1;margin:0 0 14px;color:#fff;font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+a.tbtn{text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.gallery{position:fixed;inset:0;z-index:30;overflow:auto;background:var(--bg,#fff);color:var(--text);padding:16px 22px 40px}
+.gal-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.gal-top h2{margin:0;font:400 26px var(--serif)}
+.gal-top label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.gal-top select{padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}
+.gal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+.gal-card{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--border);border-radius:14px;background:var(--panel);color:inherit;text-decoration:none}
+.gal-card:hover{border-color:var(--accent)}
+.gal-cover{aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.gal-cover img{width:100%;height:100%;object-fit:contain;display:block}
+.gal-title{font-size:15px;line-height:1.25}
+.gal-meta{font-size:12.5px;color:var(--muted)}
+.gal-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.gal-foot .vbadge.small{margin-left:0}.gal-foot small{color:var(--muted)}
+.gal-msg{color:var(--muted);text-align:center;margin:40px auto;max-width:460px}.gal-msg.err{color:var(--bad,#c0392b)}
+.gal-more{display:block;margin:20px auto 0}
+@media (max-width:760px){.gallery{padding:12px 14px 32px}.gal-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.gal-top h2{font-size:21px;order:-1;width:100%}}

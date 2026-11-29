@@ -28,6 +28,7 @@ export function StartScreen() {
         <input ref={input} value={topic} onChange={e => setTopic(e.target.value)} placeholder="e.g. a volcano, the human eye, a smartphone…" autoComplete="off" />
         <button className="go">Explore <Icon name="arrowRight" /></button>
       </form>
+      <a className="verified-link" href="/verified">✔ Verified wonderflows</a>
       <div className="depthline"><span>Depth</span><DepthSwitch /></div>
       <div className="examples">{EXAMPLES.map(x => <button key={x} className="chip" onClick={() => startTopic(x)}>{x}</button>)}</div>
       <div className="labline"><b>…or run an experiment.</b> Gemini designs it, Espresso draws it, you grab it and play.</div>

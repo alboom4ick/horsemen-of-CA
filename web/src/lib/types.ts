@@ -178,7 +178,10 @@ export interface PublishRequest {
   educator_token?: string;
   forked_from?: {id: string};
 }
-export interface PublishResponse { id: string; url: string; publisher_key?: string; updated?: boolean; }
+export interface PublishResponse {
+  id: string; url: string; publisher_key?: string; updated?: boolean;
+  author?: {verified: boolean; institution: string | null};   // what the server stored (it alone decides the badge)
+}
 export interface GalleryCard {
   id: string; title: string; subject: Subject; depth: Depth; institution: string | null; levels: number;
   cover: string | null; published: number;   // seconds since epoch

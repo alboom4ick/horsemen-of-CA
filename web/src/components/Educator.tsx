@@ -10,7 +10,7 @@ export async function loadEducator() {
   try {
     const me = await api.educatorMe(token);
     if (me) useStore.setState({educator: me});
-    else forgetToken();
+    else { forgetToken(); useStore.setState({educator: null}); }   // the server no longer knows this token
   } catch { /* server unreachable: keep the token, show nothing for now */ }
 }
 

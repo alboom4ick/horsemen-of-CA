@@ -2,7 +2,7 @@ import {describe, expect, it} from "vitest";
 import type {LevelNode} from "../lib/types";
 import type {PublishedFlow} from "../lib/types";
 import type {SessionData} from "./sessions";
-import {badLevelIds, forkRef, forkSession, guessSubject, publishPayload, secondsToMs, sharedPath, shareLink} from "./publish";
+import {badgeDropped, badLevelIds, forkRef, forkSession, guessSubject, publishPayload, secondsToMs, sharedPath, shareLink} from "./publish";
 
 const lvl = (id: string, parent: string | null = null, children: Record<string, string> = {}): LevelNode =>
   ({id, parent, children, via: parent ? "part" : "start", title: "L " + id, state: "done", svg: "<svg/>"});
@@ -133,5 +133,17 @@ describe("gallery", () => {
     expect(isVerifiedPath("/verified/")).toBe(true);
     expect(isVerifiedPath("/verifiedx")).toBe(false);
     expect(isVerifiedPath("/")).toBe(false);
+  });
+});
+
+describe("badgeDropped", () => {
+  const r = (author?: {verified: boolean; institution: string | null}) => ({id: "abcdefghij", url: "/w/abcdefghij", author});
+  it("is true when the badge was expected but the server stored the flow without it", () => {
+    expect(badgeDropped(true, r({verified: false, institution: null}))).toBe(true);
+  });
+  it("is false when the server kept the badge, nothing was expected, or the answer has no author", () => {
+    expect(badgeDropped(true, r({verified: true, institution: "HU"}))).toBe(false);
+    expect(badgeDropped(false, r({verified: false, institution: null}))).toBe(false);
+    expect(badgeDropped(true, r())).toBe(false);
   });
 });

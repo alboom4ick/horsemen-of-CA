@@ -154,6 +154,19 @@ class RemoteFetches(unittest.TestCase):
         for kept in ('width="1"', 'data-part="bob"', 'aria-label="Bob"', 'class="c"', 'id="r1"', "data:image/png"):
             self.assertIn(kept, out)
 
+    def test_css_escapes_outside_style_are_dropped(self):   # final review: u\72l( is url( to the CSS parser
+        raw = '<rect mask="u\\72l(https://evil.example/m.png)" fill="\\75rl(https://e.x/a.svg#p)"/>'
+        self.assertIn('mask="u\\72l(', SVG.format(raw))                       # the exact strings from the review
+        out = self.clean(raw)
+        for word in ("evil", "e.x", "mask", "fill", "\\"):
+            self.assertNotIn(word, out)
+        out = self.clean('<rect clip-path="u/**/rl(x)" stroke="@import x" marker-end="&lt;x" fill="red"'
+                         ' data-note="a\\b /* @ &lt;" aria-label="x@y"/>')
+        for word in ("clip-path", "stroke", "marker-end"):
+            self.assertNotIn(word, out)
+        for kept in ('fill="red"', 'data-note="a\\b /* @ &lt;"', 'aria-label="x@y"'):
+            self.assertIn(kept, out)
+
     def test_data_attributes_keep_any_text(self):
         out = self.clean('<g data-label="Ratio 1:2 // see" aria-label="a: b"/>')
         self.assertIn('data-label="Ratio 1:2 // see"', out)

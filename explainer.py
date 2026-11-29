@@ -377,3 +377,122 @@ def validate_explainer(spec, part_keys=None):
     if errs:
         raise SpecError(errs)
     return spec
+
+
+# ----------------------------------------------------------------------------------------------
+# Compiler: ExplainerSpec -> SimSpec (the format deepzoom.validate_spec accepts and the browser runs)
+# ----------------------------------------------------------------------------------------------
+WIDGETS = ("slider", "toggle", "select", "stepper")
+_PASSTHROUGH_VIEWS = ("bindings", "attach", "vectors", "trails", "flows", "plots", "readouts")
+
+
+def _process_terms(spec):
+    """Single dispatch point for reaction/transport/agents/transition/sequence processes (filled in Task 4).
+    Returns (equation_terms: dict[state_id, list[str]], extra_states, extra_params, extra_derived, extra_events)."""
+    return {}, [], [], [], []
+
+
+def _num(v, default=0):
+    return default if isinstance(v, bool) or not isinstance(v, (int, float)) else v
+
+
+def _widgets(spec):
+    return {c["quantity"]: c.get("widget") for c in _dicts(spec.get("controls")) if isinstance(c.get("quantity"), str)}
+
+
+def _param(q, widget):
+    base = {"id": q["id"], "label": q.get("label", q["id"]), "unit": q.get("unit", "")}
+    role = q["role"]
+    if role == "bool":
+        v = q.get("value", q.get("init"))
+        return {**base, "value": 1 if v else 0, "min": 0, "max": 1, "widget": "toggle"}
+    if role == "enum":
+        vals = [str(v) for v in _list(q.get("values"))]
+        d = q.get("value", q.get("init", q.get("default")))
+        idx = vals.index(str(d)) if d is not None and str(d) in vals else 0
+        return {**base, "value": idx, "min": 0, "max": max(len(vals) - 1, 1), "widget": "stepper" if widget == "stepper" else "select",
+                "options": vals}
+    return {**base, "value": _num(q.get("value", q.get("init"))), "min": _num(q.get("min")), "max": _num(q.get("max"), 1),
+            "widget": "stepper" if widget == "stepper" else "slider"}
+
+
+def _combine(terms):
+    terms = [t for t in terms if t]
+    return "0" if not terms else terms[0] if len(terms) == 1 else " + ".join(f"({t})" for t in terms)
+
+
+def _sort_derived(derived):
+    """Order derived quantities so each one only depends on ones declared before it."""
+    by = {d["id"]: d for d in derived}
+    out, state = [], {}
+
+    def visit(i):
+        state[i] = 1
+        for n in sorted(names_in(by[i]["expr"])):
+            if n in by and n not in state:
+                visit(n)
+        out.append(by[i])
+
+    for d in derived:
+        if d["id"] not in state:
+            visit(d["id"])
+    return out
+
+
+def _presets(spec, params):
+    scale = {p["id"]: p for p in params}
+    out = []
+    for pr in _dicts(spec.get("presets")):
+        vals = {}
+        for k, v in _dict(pr.get("set")).items():
+            if k not in scale:
+                continue
+            p = scale[k]
+            if "options" in p and str(v) in p["options"]:
+                v = p["options"].index(str(v))
+            vals[k] = 1 if v is True else 0 if v is False else v
+        out.append({"label": pr.get("label", pr.get("id", "")), "set": vals})
+    return out
+
+
+def compile_to_simspec(spec):
+    """Validates the ExplainerSpec, then maps it to a SimSpec (raises SpecError when it is invalid)."""
+    spec = validate_explainer(spec)
+    procs = _dicts(spec.get("processes"))
+    widgets = _widgets(spec)
+    terms, x_states, x_params, x_derived, x_events = _process_terms(spec)
+    dyn = {}
+    for p in procs:
+        if p.get("type") == "dynamics":
+            for k, e in _dict(p.get("equations")).items():
+                dyn.setdefault(k, []).append(e)
+    law = {k: e for p in procs if p.get("type") == "law" for k, e in _dict(p.get("sets")).items()}
+
+    state, params, derived = [], [], []
+    for q in _dicts(spec.get("quantities")):
+        role, base = q.get("role"), {"id": q["id"], "label": q.get("label", q["id"]), "unit": q.get("unit", "")}
+        if role in ("state", "count"):
+            state.append({**base, "init": _num(q.get("init", q.get("value")))})
+        elif role in ("param", "bool", "enum"):
+            params.append(_param(q, widgets.get(q["id"])))
+        elif role == "derived":
+            derived.append({**base, "expr": law.get(q["id"], q.get("expr", "0"))})
+    state, params, derived = state + x_states, params + x_params, derived + x_derived
+
+    start = next((n.get("say") for n in _dicts(spec.get("narration")) if n.get("at") == "start"), None)
+    goals = _list(spec.get("learning_goals"))
+    events = [{"when": p["when"], "set": _dict(p.get("set")), "say": p.get("say", "")}
+              for p in procs if p.get("type") == "event"] + x_events
+    views = _dict(spec.get("views"))
+    sim = {"title": _dict(spec.get("meta")).get("title", ""), "explain": start or (goals[0] if goals else ""),
+           "time_scale": _num(_dict(spec.get("clock")).get("time_scale"), 1),
+           "state": state, "params": params, "derived": _sort_derived(derived),
+           "equations": {s["id"]: _combine(dyn.get(s["id"], []) + terms.get(s["id"], [])) for s in state},
+           "events": events, "presets": _presets(spec, params)}
+    for k in _PASSTHROUGH_VIEWS:
+        if k in views:
+            sim[k] = copy.deepcopy(views[k])
+    for k in ("challenge", "what_if"):
+        if k in spec:
+            sim[k] = copy.deepcopy(spec[k])
+    return sim

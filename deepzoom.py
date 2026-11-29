@@ -490,7 +490,9 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 TRANSFORMS = ("translateX", "translateY", "rotate", "scale", "scaleX", "scaleY")
 STYLES = ("opacity", "fill", "stroke", "strokeWidth", "dashFlow")
 ORIGINS = ("center", "top", "bottom", "left", "right")
-SIM_VERSION = 9   # bump to invalidate cached SimSpecs when the schema or the prompt changes
+WIDGETS = ("slider", "toggle", "select", "stepper")
+MOTIONS = ("random_walk", "drift", "still")
+SIM_VERSION = 10   # bump to invalidate cached SimSpecs when the schema or the prompt changes
 
 
 def num(v, default=None):
@@ -547,6 +549,11 @@ def validate_spec(spec, part_keys, strict=True):
         out["params"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
                               "min": min(lo, v), "max": max(hi, v), "value": v,
                               "source_query": str(x.get("source_query") or "")[:120]})
+        if x.get("widget") in WIDGETS:
+            out["params"][-1]["widget"] = x["widget"]
+        opts = [o[:40] for o in (x.get("options") or []) if isinstance(o, str)] if isinstance(x.get("options"), list) else []
+        if opts:
+            out["params"][-1]["options"] = opts[:8]
 
     out["derived"] = []
     for x in items("derived", 10):
@@ -660,6 +667,26 @@ def validate_spec(spec, part_keys, strict=True):
             drop("a plot needs 'series' (ids from state/derived) or 'x' and 'y'")
     if not out["plots"]:
         out["plots"] = [{"title": out["state"][0]["label"] + " vs time", "series": [state_ids[0]]}]
+
+    param_ids = {p["id"] for p in out["params"]}
+    out["presets"] = []
+    for pr in items("presets", 6):
+        sets = {k: num(v) for k, v in (pr.get("set") or {}).items() if isinstance(pr.get("set"), dict)}
+        if not sets or any(k not in param_ids or v is None for k, v in sets.items()):
+            drop(f"preset '{pr.get('label')}' must set numeric values for param ids only")
+            sets = {k: v for k, v in sets.items() if k in param_ids and v is not None}
+            if not sets:
+                continue
+        out["presets"].append({"label": str(pr.get("label") or "")[:40], "set": sets})
+    out["particles"] = []
+    for pt in items("particles", 6):
+        part = pt.get("part")
+        if (part is not None and part not in keys) or pt.get("count_from") not in state_ids:
+            drop(f"particles need a PARTS key (or null) and a state id in 'count_from', got '{part}' / '{pt.get('count_from')}'")
+            continue
+        out["particles"].append({"part": part, "count_from": pt["count_from"], "color": color(pt.get("color"), "#B5432F"),
+                                 "motion": pt.get("motion") if pt.get("motion") in MOTIONS else "random_walk",
+                                 "max": int(min(max(num(pt.get("max"), 40), 1), 200))})
 
     out["events"] = []
     for ev in items("events", 8):

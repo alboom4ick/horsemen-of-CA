@@ -47,6 +47,9 @@ export interface LevelNode {
   verify?: VerifyState;
   retried?: boolean;
   sim?: SimSpec | null;
+  // explainer pipeline
+  skeleton?: ExplainerSkeleton | null;
+  explainer?: ExplainerSpec | null;
   // zoom-out bookkeeping: the label of the child we came from
   childLabel?: string;
   childId?: string;
@@ -86,7 +89,9 @@ export interface ExperimentOption {
 }
 
 /* ---------- LIVE: the simulation spec Gemini returns (validated on the server) ---------- */
-export interface SimParam { id: string; label: string; unit?: string; value: number; min: number; max: number; }
+export type Widget = "slider" | "toggle" | "select" | "stepper";
+export interface SimParam { id: string; label: string; unit?: string; value: number; min: number; max: number; widget?: Widget; options?: string[]; }
+export interface SimParticles { part: string | null; count_from: string; color: string; motion: "random_walk" | "drift" | "still"; max: number; }
 export interface SimState { id: string; label?: string; unit?: string; init: number; }
 export interface SimDerived { id: string; label?: string; unit?: string; expr: string; }
 export interface SimBinding {
@@ -117,6 +122,8 @@ export interface SimSpec {
   challenge?: { goal: string; check: string } | null;
   what_if?: string[];
   drawn?: Record<string, number>;
+  presets?: {label: string; set: Record<string, number>}[];
+  particles?: SimParticles[];
 }
 
 export interface WhatIfResponse {
@@ -125,3 +132,13 @@ export interface WhatIfResponse {
   restart?: boolean;
   state?: Record<string, number>;
 }
+
+export type Depth = "basic" | "moderate" | "deep";
+export interface SkeletonItem { id: string; label: string; kind?: string; type?: string; widget?: string; }
+export interface ExplainerSkeleton {
+  meta: {topic: string; title: string; domain: string; level: string; language?: string; depth?: Depth};
+  learning_goals: string[];
+  scope: {includes: string[]; excludes: string[]; simplifications: string[]};
+  objects: SkeletonItem[]; processes: SkeletonItem[]; controls: SkeletonItem[];
+}
+export type ExplainerSpec = ExplainerSkeleton & Record<string, unknown>;

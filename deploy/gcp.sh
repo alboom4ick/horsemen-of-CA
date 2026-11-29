@@ -25,7 +25,8 @@ ALLOWED_HOSTS_EXTRA="${ALLOWED_HOSTS_EXTRA:-}"
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || echo latest)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}/app:${TAG}"
 # secret name -> env var the app reads
-SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET)
+SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET gradium-api-key:GRADIUM_API_KEY)
+DEEPZOOM_VOICE="${DEEPZOOM_VOICE:-gradium}"   # gradium (needs GRADIUM_API_KEY) or browser
 
 ENV_FILE="${ENV_FILE:-.env}"
 # read_secret VAR [check]: prints the value of VAR (environment, else ENV_FILE; surrounding quotes stripped), or with
@@ -99,7 +100,7 @@ secret_args="${secret_args%,}"
 run g run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" \
   --allow-unauthenticated --min-instances 0 --max-instances 3 --memory 1Gi --cpu 1 --timeout 300 --concurrency 40 \
   --service-account "$RUN_SA" \
-  --update-env-vars "^@^STORAGE=gcp@GOOGLE_CLOUD_PROJECT=${PROJECT}@GCS_BUCKET=${BUCKET}@HOST=0.0.0.0@TRUST_PROXY=1@DEEPZOOM_NO_BROWSER=1@DEEPZOOM_VOICE=browser@VONAGE_BRAND=${VONAGE_BRAND}" \
+  --update-env-vars "^@^STORAGE=gcp@GOOGLE_CLOUD_PROJECT=${PROJECT}@GCS_BUCKET=${BUCKET}@HOST=0.0.0.0@TRUST_PROXY=1@DEEPZOOM_NO_BROWSER=1@DEEPZOOM_VOICE=${DEEPZOOM_VOICE}@VONAGE_BRAND=${VONAGE_BRAND}" \
   --set-secrets "$secret_args"
 
 say "6/7 ALLOWED_HOSTS"

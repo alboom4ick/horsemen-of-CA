@@ -626,7 +626,8 @@ deploy/gcp.sh
 ```
 
 `UPDATE_SECRETS=1 deploy/gcp.sh` rotates keys. Overrides: `PROJECT`, `REGION` (europe-west3), `SERVICE` (wonderflow),
-`BUCKET`, `REPO`, `RUN_SA`, `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA`, `TAG`.
+`BUCKET`, `REPO`, `RUN_SA`, `VONAGE_BRAND`, `ALLOWED_HOSTS_EXTRA`, `TAG`, `DEEPZOOM_VOICE` (default `gradium`;
+`browser` for the browser's voice). Gradium and Tavily keys go to Secret Manager as `gradium-api-key` and `tavily-api-key`.
 
 ---
 

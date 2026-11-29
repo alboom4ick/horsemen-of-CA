@@ -37,6 +37,7 @@ export interface LevelNode {
   wider?: Direction[];
   contains_label?: string;
   subject?: string;
+  lens?: string;   // the field and point of view of the whole journey, set by its first level
   sim_brief?: string;
   sources?: Source[];
   // from /api/draw
@@ -72,6 +73,7 @@ export interface LevelResponse {
   wider: Direction[];
   contains_label: string;
   subject?: string;
+  lens?: string;   // the field and point of view of the whole journey, set by its first level
   sim_brief?: string;
   sources?: Source[];
 }

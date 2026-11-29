@@ -2,7 +2,7 @@
 import {api} from "../lib/api";
 import {toPng} from "../lib/util";
 import {
-  addMsg, addNode, msgErr, msgNote, msgTyping, nextId, node, patchNode, removeMsg, removeNode, replaceMsg, setChild, status, titles, toast, useStore,
+  addMsg, addNode, msgErr, msgNote, msgTyping, nextId, node, patchNode, removeMsg, removeNode, replaceMsg, setChild, status, titles, lensOf, toast, useStore,
 } from "../store/store";
 import {narrate, stopSpeak} from "../engine/narrator";
 import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/stage";
@@ -181,7 +181,7 @@ export async function goExperiment(idea: string) {
   set({busy: true}); stopSpeak(); if (parent) holdZoom();
   status("Gemini is designing the experiment…"); const typing = msgTyping(); let id: string | null = null;
   try {
-    const lvl = await api.experiment({topic: get().topic ?? "", path: titles(parent), idea, depth: get().depth});
+    const lvl = await api.experiment({topic: get().topic ?? "", path: titles(parent), idea, depth: get().depth, lens: lensOf(parent)});
     if (!ok()) return;
     id = nextId();
     addNode({id, parent: parent?.id ?? null, children: {}, via: "experiment", viaText: idea, state: "drawing", ...lvl});
@@ -210,7 +210,7 @@ export async function askExperiments() {
   if (get().busy) return toast("Still drawing…");
   const n = node(get().cur), typing = msgTyping(), ok = alive();
   let opts;
-  try { opts = (await api.experiments({topic: get().topic || "", path: titles(n)})).options; }
+  try { opts = (await api.experiments({topic: get().topic || "", path: titles(n), lens: lensOf(n)})).options; }
   catch (e) { if (ok()) { removeMsg(typing); msgErr("Could not get experiments: " + (e as Error).message); } return; }
   if (!ok()) return;
   removeMsg(typing);

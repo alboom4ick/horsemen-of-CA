@@ -6,7 +6,7 @@ import type {Action, Direction, LevelNode} from "../lib/types";
 import {sameLabel, toPng} from "../lib/util";
 import {
   addMsg, addNode, chain, isAncestor, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode,
-  replaceMsg, setChild, status, titles, toast, useStore,
+  replaceMsg, setChild, status, titles, lensOf, toast, useStore,
 } from "../store/store";
 import {narrate, prepareVoice, stopSpeak} from "../engine/narrator";
 import {clearLayers, holdZoom, holdZoomOut, releaseZoom, reveal, revealOut, stageHooks, swapPicture} from "../engine/stage";
@@ -54,7 +54,7 @@ export async function go(action: Action, rect?: DOMRect | null) {
   try {
     const context = parent ? {title: parent.title, subject: parent.subject, kind: parent.picture_kind, narration: parent.narration,
                                experiment: parent.via === "experiment" || !!parent.sim_brief} : undefined;
-    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth, context});
+    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth, context, lens: lensOf(parent)});
     if (!ok()) return;
     patchNode(id, {...lvl, state: "drawing"});
     replaceMsg(typing, {t: "level", nodeId: id});
@@ -88,7 +88,7 @@ export async function askOptions() {
   let dirs = n.directions;
   if (!dirs?.length) {   // older answer without directions: ask once, then keep them
     const ok = alive(), typing = msgTyping();
-    try { dirs = (await api.options({topic: get().topic ?? "", path: titles(n)})).options; }
+    try { dirs = (await api.options({topic: get().topic ?? "", path: titles(n), lens: lensOf(n)})).options; }
     catch (e) { if (ok()) { removeMsg(typing); msgErr("Could not get directions: " + (e as Error).message); } return; }
     if (!ok()) return;
     patchNode(n.id, {directions: dirs}); removeMsg(typing);
@@ -109,7 +109,7 @@ async function checkPicture(id: string, ok: () => boolean, shown?: string, repla
   try {
     const png = await toPng(n.svg ?? "");
     if (!ok()) return;
-    const v = await api.verify({png, topic: get().topic ?? "", title: n.title, prompt: shown || n.picture_prompt || "", narration: n.narration, replacement: !!replacement});
+    const v = await api.verify({png, topic: get().topic ?? "", title: n.title, prompt: shown || n.picture_prompt || "", narration: n.narration, replacement: !!replacement, lens: lensOf(n)});
     if (ok()) patchNode(id, {verify: v});
   } catch { if (ok()) patchNode(id, {verify: null}); }
 }

@@ -36,17 +36,17 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 export const api = {
   config: () => fetch("/api/config").then(r => r.json() as Promise<{gradium: boolean; stt?: boolean; tavily?: boolean; model: string}>),
-  level: (b: {topic: string; path: string[]; action: Action; current?: string; depth?: Depth;
+  level: (b: {topic: string; path: string[]; action: Action; current?: string; depth?: Depth; lens?: string;
               context?: {title?: string; subject?: string; kind?: string; narration?: string; experiment?: boolean}}) =>
     post<LevelResponse>("/api/level", b),
-  options: (b: {topic: string; path: string[]; mode?: "wider"}) => post<{options: Direction[]}>("/api/options", b),
+  options: (b: {topic: string; path: string[]; mode?: "wider"; lens?: string}) => post<{options: Direction[]}>("/api/options", b),
   draw: (b: {prompt: string; title?: string; subject?: string; kind?: string}) => post<DrawResponse>("/api/draw", b),
-  verify: (b: {png: string; topic: string; title: string; prompt: string; narration?: string; replacement?: boolean}) =>
+  verify: (b: {png: string; topic: string; title: string; prompt: string; narration?: string; replacement?: boolean; lens?: string}) =>
     post<Verify>("/api/verify", b),
   simulate: (b: Record<string, unknown>) => post<SimSpec>("/api/simulate", b),
   whatif: (b: Record<string, unknown>) => post<WhatIfResponse>("/api/whatif", b),
-  experiment: (b: {topic: string; path: string[]; idea: string; depth?: Depth}) => post<LevelResponse>("/api/experiment", b),
-  experiments: (b: {topic: string; path: string[]}) => post<{options: ExperimentOption[]}>("/api/experiments", b),
+  experiment: (b: {topic: string; path: string[]; idea: string; depth?: Depth; lens?: string}) => post<LevelResponse>("/api/experiment", b),
+  experiments: (b: {topic: string; path: string[]; lens?: string}) => post<{options: ExperimentOption[]}>("/api/experiments", b),
   explainerPropose: (b: Record<string, unknown>) => post<{skeleton: ExplainerSkeleton}>("/api/explainer/propose", b),
   explainerCompile: (b: Record<string, unknown>) => post<{explainer: ExplainerSpec; sim: SimSpec}>("/api/explainer/compile", b),
   /** Gradium speech recognition: a WAV of one spoken question -> text. `words` are boosted (the picture's labels). */

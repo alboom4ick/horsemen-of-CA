@@ -64,7 +64,8 @@ The learner starts from a topic and keeps zooming deeper into it, one picture at
 Espresso vector model (it returns labelled vector art: drawings, textbook diagrams, charts/timelines, maps), plus a short spoken narration.
 
 Return ONLY a JSON object:
-{"title": "2-5 words naming what this level shows",
+{"lens": "the field and point of view of the WHOLE journey in one line: 'classical mechanics: how a simple pendulum swings', 'human biology: how the eye turns light into sight', 'history: daily life in the Roman Colosseum'. When JOURNEY LENS is given, copy it unchanged",
+ "title": "2-5 words naming what this level shows",
  "subject": "the plain textbook name of the thing in the picture, 1-5 words: 'the human heart', 'a first-class lever', 'a black hole'",
  "narration": "the spoken text",
  "picture_kind": "drawing" | "diagram" | "chart" | "map",
@@ -93,6 +94,11 @@ Content rules:
   (yarn, fibres, weaving). In an anatomy picture, zoom into the organ's structure and function; in a map, into the place.
   Go to the material or a much smaller scale only when the current picture is about that or the learner asks for it.
 - An EXPERIMENT picture is a physics or chemistry setup: every zoom stays inside that experiment's science.
+- JOURNEY LENS: every level of the journey stays inside it, whatever is clicked or asked. Read every label and every question
+  as it is meant inside the lens. Leave the lens only when the learner explicitly asks for something outside it.
+- subject and picture_prompt ALWAYS name the thing together with its context: "a pendulum string under tension", "the bob of a
+  simple pendulum", "the lens of the human eye" - never a bare "string", "bob" or "lens". The drawing model sees nothing but these
+  words: a bare word makes it draw whatever it knows by that name (a rope, an electrical cable, yarn, a creature).
 
 Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing, so put everything into the prompt):
 - Begin with the kind of picture: "a labelled diagram of ...", "cross-section of ..., labelled", "a <thing>, side view",
@@ -121,6 +127,9 @@ container first (eye -> the human head), then a system or context it belongs to 
 SYSTEM_VERIFY = """You are a strict fact-checker for educational pictures used by students and teachers. You receive a rendered
 picture and what it was meant to show. Look for factual errors a teacher would object to: wrong or misplaced labels, wrong structure,
 impossible proportions, wrong data. Ignore artistic style, colours, fonts and small layout issues.
+A picture of a DIFFERENT THING than meant, or one outside the JOURNEY LENS (an electrical cable, a rope or yarn for a pendulum
+string, a creature for a machine part), is severity "major" and score at most 2; its better_prompt names the meant thing together
+with its context ("a labelled diagram of a pendulum string under tension").
 Return ONLY one JSON object with all five keys:
 {"ok": true|false, "severity": "none" | "minor" | "major", "issues": ["max 3 issues, each max 20 words; empty list if ok"],
  "score": 0-10 how well a teacher could use this picture for this subject, "better_prompt": "only when severity is major: a short,
@@ -279,7 +288,8 @@ From the learner's idea you create ONE experiment: a simple textbook diagram tha
 brief that the next step turns into a running simulation the learner can grab, drag and tune with sliders.
 
 Return ONLY JSON:
-{"title": "2-5 words",
+{"lens": "the field and point of view of this experiment in one line: 'classical mechanics: how a simple pendulum swings'",
+ "title": "2-5 words",
  "subject": "the plain textbook name of the setup, 1-5 words: 'a simple pendulum', 'a first-class lever', 'a block on an inclined plane'",
  "narration": "spoken, length as given by DEPTH (words): what this experiment shows, the key law in plain words, and what to try (drag this, change that). Short sentences, plain text, speak to the learner as you.",
  "picture_prompt": "the exact request for Espresso",
@@ -624,7 +634,7 @@ def api_level(req):
         here = (f"CURRENT PICTURE: {txt(ctx.get('title'), 120)}" + (f" — {txt(ctx.get('subject'), 80)}" if ctx.get("subject") else "")
                 + (f" ({txt(ctx.get('kind'), 20)})" if ctx.get("kind") else "") + (" — an EXPERIMENT setup" if ctx.get("experiment") else "")
                 + (f"\nITS NARRATION: {txt(ctx.get('narration'), 600)}" if ctx.get("narration") else "") + "\n")
-    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n{here}"
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\n{lens_line(req)}PATH SO FAR: {path_text(req.get('path'))}\n{here}"
             f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}\n"
             f"{depth_line}")
     facts = tavily(search_query(req, kind, value))
@@ -643,6 +653,7 @@ def api_level(req):
     lvl["wider"] = [d for d in lst("wider") if isinstance(d, dict) and d.get("title")][:2]
     lvl["contains_label"] = str(lvl.get("contains_label") or "").strip()[:60]
     lvl["subject"] = str(lvl.get("subject") or "").strip()[:80]
+    lvl["lens"] = txt(req.get("lens") or lvl.get("lens"), 200).strip()   # the journey keeps the lens its first level set
     used = []
     for n in lvl.get("sources") or []:
         try:
@@ -655,8 +666,14 @@ def api_level(req):
     return lvl
 
 
+def lens_line(req):
+    """JOURNEY LENS: the field and point of view the first level set; every later request carries it (see SYSTEM_LEVEL)."""
+    lens = txt(req.get("lens"), 200).strip()
+    return f"JOURNEY LENS: {lens} (stay inside it)\n" if lens else ""
+
+
 def api_options(req):
-    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\n{lens_line(req)}PATH SO FAR: {path_text(req.get('path'))}\n"
             f"CURRENT LEVEL: {(clean_path(req.get('path')) or ['?'])[-1]}")
     if req.get("mode") == "wider":
         system, n = SYSTEM_WIDER, 2
@@ -750,7 +767,7 @@ def api_draw(req):
 
 def api_verify(req):
     png = str(req.get("png", "")).split(",")[-1]
-    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nLEVEL: {txt(req.get('title'), 120)}\n"
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\n{lens_line(req)}LEVEL: {txt(req.get('title'), 120)}\n"
             f"MEANT TO SHOW: {txt(req.get('prompt'), 2000)}\nNARRATION: {txt(req.get('narration'), 2000)}")
     if req.get("replacement"):
         user += ("\nNOTE: this is a simpler replacement picture for the same level. Judge only whether it correctly shows "
@@ -1283,7 +1300,8 @@ def api_experiment(req):
     idea = str(req.get("idea", "")).strip()[:300]
     if not idea:
         raise ApiError(400, "Describe the experiment first")
-    user = f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\nEXPERIMENT IDEA: {idea}\n{depth_line}"
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\n{lens_line(req)}PATH SO FAR: {path_text(req.get('path'))}\n"
+            f"EXPERIMENT IDEA: {idea}\n{depth_line}")
     lvl = gemini(SYSTEM_EXPERIMENT, [{"text": user}], LIVE_THINKING)
     for k in ("title", "narration", "picture_prompt", "sim_brief"):
         if not isinstance(lvl, dict) or not lvl.get(k):
@@ -1292,12 +1310,14 @@ def api_experiment(req):
     return {"title": str(lvl["title"])[:80], "narration": str(lvl["narration"])[:900], "picture_kind": "diagram",
             "picture_prompt": str(lvl["picture_prompt"])[:600], "sim_brief": str(lvl["sim_brief"])[:2000],
             "subject": str(lvl.get("subject") or "").strip()[:80],
+            "lens": txt(lvl.get("lens") or req.get("lens") or f"the science of {lvl.get('subject') or lvl['title']}", 200).strip(),
             "zoom_targets": [str(t) for t in zt][:lim["labels_max"]], "directions": []}
 
 
 def api_experiments(req):
     path = clean_path(req.get("path"))
     user = (f"TOPIC: {txt(req.get('topic'), 300) or '(none yet: suggest classic school physics experiments)'}\n"
+            f"{lens_line(req)}"
             f"PATH SO FAR: {path_text(path)}\nCURRENT LEVEL: {path[-1] if path else '(none)'}")
     opts = gemini(SYSTEM_EXPERIMENTS, [{"text": user}], LIVE_THINKING)
     opts = opts.get("options") if isinstance(opts, dict) and isinstance(opts.get("options"), list) else []

@@ -23,6 +23,7 @@ class Http(unittest.TestCase):
         (dist / "assets").mkdir(parents=True)
         (dist / "index.html").write_text("<!doctype html><title>react app</title>")
         (dist / "assets" / "app.js").write_text("console.log('app')")
+        (dist / "assets" / "clip.mp4").write_bytes(bytes(range(100)))
         (root / "secret.txt").write_text("SECRET")                    # next to web/dist: must never be served
         (root / "dist-old").mkdir()
         (root / "dist-old" / "x.js").write_text("OLD")                # a sibling whose name starts with 'dist'
@@ -97,6 +98,17 @@ class Http(unittest.TestCase):
         self.assertEqual((st, body), (200, b"console.log('app')"))
         self.assertIn("javascript", hs["content-type"])
         self.assertEqual(self.get("/assets/missing.js")[0], 404)
+
+    def test_video_byte_ranges(self):   # Safari plays <video> only when the server answers byte ranges
+        st, hs, body = self.get("/assets/clip.mp4")
+        self.assertEqual((st, hs["content-type"], hs["accept-ranges"], len(body)), (200, "video/mp4", "bytes", 100))
+        for rng, want, cr in (("bytes=0-1", bytes([0, 1]), "bytes 0-1/100"), ("bytes=98-", bytes([98, 99]), "bytes 98-99/100"),
+                              ("bytes=-3", bytes([97, 98, 99]), "bytes 97-99/100"), ("bytes=90-500", bytes(range(90, 100)), "bytes 90-99/100")):
+            with self.subTest(rng=rng):
+                st, hs, body = self.get("/assets/clip.mp4", headers={"Range": rng})
+                self.assertEqual((st, body, hs["content-range"]), (206, want, cr))
+        st, hs, _ = self.get("/assets/clip.mp4", headers={"Range": "bytes=100-"})
+        self.assertEqual((st, hs["content-range"]), (416, "bytes */100"))
 
     def test_static_paths_never_leave_web_dist(self):
         for path in ("/assets/../../secret.txt", "/assets/../../dist-old/x.js", "/assets/%2e%2e/%2e%2e/secret.txt",

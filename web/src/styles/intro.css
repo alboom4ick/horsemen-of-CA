@@ -1,0 +1,53 @@
+/* First-visit intro: the app blurs behind a story window (what, who, how + video). */
+.intro-back{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;
+  background:radial-gradient(80% 70% at 50% 40%,rgba(0,71,255,.28),rgba(4,14,60,.55));
+  backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);animation:intro-fade .35s ease both}
+.intro{width:min(940px,100%);max-height:calc(100dvh - 48px);display:flex;flex-direction:column;overflow:hidden;outline:0;
+  background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.7);border-radius:28px;
+  box-shadow:0 30px 90px rgba(0,20,110,.45),inset 0 1px 0 rgba(255,255,255,.9);animation:intro-pop .5s cubic-bezier(.2,.8,.2,1) both}
+.intro-media{position:relative;aspect-ratio:2000/1091;flex:none;background:#0A1230;overflow:hidden;max-height:62dvh}
+.intro-pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transform:scale(1.04);
+  transition:opacity .55s ease,transform 7.5s ease-out;pointer-events:none}
+.intro-pic.on{opacity:1;transform:scale(1);pointer-events:auto}
+video.intro-pic{object-fit:contain;background:#0A1230;transform:none;transition:opacity .55s ease}
+.intro-bars{position:absolute;left:14px;right:56px;top:14px;z-index:3;display:flex;gap:6px}
+.intro-bars span{flex:1;height:3px;border-radius:3px;background:rgba(255,255,255,.35);overflow:hidden}
+.intro-bars i{display:block;height:100%;background:#fff;transform-origin:0 50%;transform:scaleX(0)}
+.intro-x{position:absolute;right:10px;top:4px;z-index:3;width:36px;height:36px;border:0;border-radius:50%;background:rgba(10,18,48,.35);
+  color:#fff;font-size:22px;line-height:1;backdrop-filter:blur(8px)}
+.intro-x:hover{background:rgba(10,18,48,.6)}
+.intro-tap{position:absolute;top:0;bottom:0;z-index:2;border:0;background:transparent;cursor:pointer}
+.intro-tap.prev{left:0;width:30%}
+.intro-tap.next{right:0;width:70%}
+.intro-text{padding:22px 30px 6px;overflow:auto}
+.intro-eyebrow{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-2)}
+.intro-mark{width:22px;height:22px;border-radius:7px;background:var(--grad);display:grid;place-items:center;color:#fff}
+.intro-mark svg{width:15px;height:auto}
+.intro-text h2{margin:10px 0 8px;font:600 clamp(21px,2.5vw,30px)/1.12 var(--serif);letter-spacing:-.025em;color:var(--text)}
+.intro-text p{margin:0;color:var(--muted);font-size:15px;line-height:1.55;max-width:70ch}
+.intro-foot{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:16px 26px 22px}
+.intro-skip{justify-self:start;border:0;background:none;color:var(--muted);font-size:14px;padding:6px 4px}
+.intro-skip:hover{color:var(--text)}
+.intro-dots{display:flex;gap:8px}
+.intro-dots button{width:9px;height:9px;padding:0;border:0;border-radius:99px;background:var(--border);transition:width .25s,background .25s}
+.intro-dots button.on{width:26px;background:var(--accent)}
+.intro-next,.intro-go{justify-self:end;border:0;border-radius:999px;padding:10px 18px;font-weight:600;font-size:14px}
+.intro-next{background:var(--hover);color:var(--accent-2)}
+.intro-go{background:var(--grad);color:#fff;box-shadow:0 8px 22px rgba(0,71,255,.35)}
+.intro-next:hover,.intro-go:hover{filter:brightness(1.06)}
+.intro :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* the start screen's way back to it */
+#start .intro-open{position:absolute;left:18px;top:16px;z-index:2;border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:6px 14px;
+  background:rgba(8,30,140,.28);color:#fff;font-size:13px;font-weight:500;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+#start .intro-open:hover{background:rgba(255,255,255,.2)}
+@keyframes intro-fade{from{opacity:0}}
+@keyframes intro-pop{from{opacity:0;transform:translateY(14px) scale(.97)}}
+@media (max-width:760px){
+  .intro-back{padding:10px}
+  .intro{border-radius:22px;max-height:calc(100dvh - 20px)}
+  .intro-text{padding:16px 18px 4px}
+  .intro-text p{font-size:14px}
+  .intro-foot{padding:12px 16px 16px}
+  #start .intro-open{position:static;margin:0 auto 14px;flex:none}
+}
+@media (prefers-reduced-motion:reduce){.intro-back,.intro{animation:none}.intro-pic{transition:opacity .2s}}

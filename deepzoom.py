@@ -1329,6 +1329,7 @@ ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api
           "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment,
           "/api/experiments": api_experiments,
           "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
+ASSET_TYPES = {".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".woff2": "font/woff2"}   # Python 3.9 lacks some
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
 SMALL_BODY = 256 * 1024          # routes without a picture or a SimSpec
 BIG_ROUTES = ("/api/verify", "/api/simulate", "/api/whatif", "/api/explainer/propose", "/api/explainer/compile",
@@ -1407,11 +1408,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/" or (react and path.startswith("/assets/")):
             f = (WEB_DIST / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if WEB_DIST.resolve() in f.parents and f.is_file():   # never serve anything outside web/dist
-                ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                ctype = ASSET_TYPES.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
                 if ctype.startswith("text/") or ctype == "application/javascript":
                     ctype += "; charset=utf-8"
-                extra = {"Content-Security-Policy": REACT_CSP, "X-Content-Type-Options": "nosniff"} if path == "/" else None
-                return self._send(200, f.read_bytes(), ctype, extra)
+                extra = {"Content-Security-Policy": REACT_CSP, "X-Content-Type-Options": "nosniff"} if path == "/" else {}
+                data = f.read_bytes()
+                rng = re.match(r"bytes=(\d*)-(\d*)$", (self.headers.get("Range") or "").strip())
+                if rng and path != "/" and (rng.group(1) or rng.group(2)):   # Safari plays <video> only with byte ranges
+                    a, b = rng.group(1), rng.group(2)
+                    start, end = (int(a), min(int(b) if b else len(data) - 1, len(data) - 1)) if a else (max(0, len(data) - int(b)), len(data) - 1)
+                    if start >= len(data) or start > end:
+                        return self._send(416, b"", ctype, {"Content-Range": f"bytes */{len(data)}"})
+                    return self._send(206, data[start:end + 1], ctype, {**extra, "Accept-Ranges": "bytes",
+                                                                       "Content-Range": f"bytes {start}-{end}/{len(data)}"})
+                return self._send(200, data, ctype, {**extra, "Accept-Ranges": "bytes"} if path != "/" else extra)
         if path == "/api/config":
             return self._send(200, {"gradium": bool(KEYS.get("gradium")), "stt": bool(KEYS.get("stt")), "tavily": bool(KEYS.get("tavily")),
                                     "model": os.environ.get("GEMINI_MODEL", "gemini-4-neon")})

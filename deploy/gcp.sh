@@ -25,7 +25,7 @@ ALLOWED_HOSTS_EXTRA="${ALLOWED_HOSTS_EXTRA:-}"
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || echo latest)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}/app:${TAG}"
 # secret name -> env var the app reads
-SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET gradium-api-key:GRADIUM_API_KEY)
+SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET gradium-api-key:GRADIUM_API_KEY tavily-api-key:TAVILY_API_KEY)
 DEEPZOOM_VOICE="${DEEPZOOM_VOICE:-gradium}"   # gradium (needs GRADIUM_API_KEY) or browser
 
 ENV_FILE="${ENV_FILE:-.env}"

@@ -1,0 +1,118 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import deepzoom
+import verification as v
+
+
+class FakeVonage:
+    def __init__(self):
+        self.sent, self.results = [], {}
+
+    def start(self, email):
+        self.sent.append(email)
+        return f"req-{len(self.sent)}"
+
+    def check(self, request_id, code):
+        return self.results.get((request_id, code), "wrong")
+
+
+class EducatorApi(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.fake = FakeVonage()
+        ctx = {"store": v.Store(Path(self.dir.name) / "v.json"), "client": self.fake,
+               "domains": {"hu-berlin.de": ["Humboldt Universität Berlin", "DE"]}, "pending": {}, "limit": 3}
+        self.patch = mock.patch.object(deepzoom, "educator_ctx", return_value=ctx)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.dir.cleanup()
+
+    def start(self, email):
+        return deepzoom.api_educator_start({"email": email})
+
+    def test_university_email_gets_verified(self):
+        r = self.start("A.Weber@hu-berlin.de")
+        self.assertEqual((r["kind"], r["institution"]), ("academic", "Humboldt Universität Berlin"))
+        self.assertEqual(self.fake.sent, ["a.weber@hu-berlin.de"])
+        self.assertNotIn("email", r)
+        self.fake.results[(r["request"], "123456")] = "ok"
+        done = deepzoom.api_educator_check({"request": r["request"], "code": "123456"})
+        self.assertEqual((done["status"], done["institution"]), ("verified", "Humboldt Universität Berlin"))
+        me = deepzoom.api_educator_me({"token": done["token"]})
+        self.assertEqual(me, {"status": "verified", "institution": "Humboldt Universität Berlin"})
+
+    def test_work_domain_goes_to_review(self):
+        r = self.start("dr@charite.de")
+        self.fake.results[(r["request"], "1")] = "ok"
+        done = deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        self.assertEqual(done["status"], "pending")
+
+    def test_free_mail_refused_without_sending(self):
+        with self.assertRaises(deepzoom.ApiError) as e:
+            self.start("someone@gmail.com")
+        self.assertEqual(e.exception.status, 400)
+        self.assertEqual(self.fake.sent, [])
+
+    def test_wrong_code_keeps_request_open(self):
+        r = self.start("a@hu-berlin.de")
+        with self.assertRaises(deepzoom.ApiError) as e:
+            deepzoom.api_educator_check({"request": r["request"], "code": "000000"})
+        self.assertEqual(e.exception.status, 400)
+        self.fake.results[(r["request"], "123456")] = "ok"
+        self.assertEqual(deepzoom.api_educator_check({"request": r["request"], "code": "123456"})["status"], "verified")
+
+    def test_expired_code(self):
+        r = self.start("a@hu-berlin.de")
+        self.fake.results[(r["request"], "1")] = "expired"
+        with self.assertRaises(deepzoom.ApiError) as e:
+            deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        self.assertEqual(e.exception.status, 410)
+
+    def test_unknown_request_is_rejected(self):
+        with self.assertRaises(deepzoom.ApiError) as e:
+            deepzoom.api_educator_check({"request": "made-up", "code": "1"})
+        self.assertEqual(e.exception.status, 410)
+
+    def test_request_cannot_be_reused_after_success(self):
+        r = self.start("a@hu-berlin.de")
+        self.fake.results[(r["request"], "1")] = "ok"
+        deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+        with self.assertRaises(deepzoom.ApiError):
+            deepzoom.api_educator_check({"request": r["request"], "code": "1"})
+
+    def test_rate_limit(self):
+        for _ in range(3):
+            self.start("a@hu-berlin.de")
+        with self.assertRaises(deepzoom.ApiError) as e:
+            self.start("a@hu-berlin.de")
+        self.assertEqual(e.exception.status, 429)
+        self.assertEqual(len(self.fake.sent), 3)
+
+    def test_me_with_unknown_token(self):
+        with self.assertRaises(deepzoom.ApiError) as e:
+            deepzoom.api_educator_me({"token": "nope"})
+        self.assertEqual(e.exception.status, 404)
+
+    def test_routes_registered(self):
+        for p in ("/api/educator/start", "/api/educator/check", "/api/educator/me"):
+            self.assertIn(p, deepzoom.ROUTES)
+        self.assertIs(deepzoom.ROUTES["/api/verify"], deepzoom.api_verify)   # picture fact-check untouched
+
+
+class NotConfigured(unittest.TestCase):
+    def test_missing_keys_give_503(self):
+        with mock.patch.dict(deepzoom.os.environ, {"VONAGE_API_KEY": "", "VONAGE_API_SECRET": ""}):
+            deepzoom.EDUCATOR.clear()
+            with self.assertRaises(deepzoom.ApiError) as e:
+                deepzoom.api_educator_start({"email": "a@hu-berlin.de"})
+            deepzoom.EDUCATOR.clear()
+        self.assertEqual(e.exception.status, 503)
+
+
+if __name__ == "__main__":
+    unittest.main()

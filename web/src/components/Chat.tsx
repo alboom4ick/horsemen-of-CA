@@ -11,6 +11,7 @@ import {msgUser, toast, useStore, type Msg} from "../store/store";
 import {Icon} from "./Icon";
 import {History} from "./History";
 import {ErrorBoundary} from "./ErrorBoundary";
+import {AuthorBadge} from "./Educator";
 import {ProposalCard} from "./ProposalCard";
 
 const QUICK: [string, string][] = [["zoom in", "zoom in"], ["zoom out", "zoom out"], ["⚡ bring it to life", "bring it to life"], ["🧪 experiments", "experiments"], ["why is this important?", "Why is this important?"]];
@@ -24,6 +25,7 @@ export function Chat() {
     <aside>
       <div className="chead">
         <span className="ctitle" title={model ? (gradium ? "Gradium voice · " : "browser voice · ") + model : ""}>{histOpen ? "Chats" : topic || "Guide"}</span>
+        {!histOpen && topic && <AuthorBadge />}
         <span className="sp" />
         <button className={"hbtn" + (histOpen ? " on" : "")} title="Chat history: switch between topics and experiments" onClick={() => useStore.setState({historyOpen: !histOpen})}>
           {histOpen ? <>← Back to chat</> : <><Icon name="journey" />Chats {nChats > 0 && <small>{nChats}</small>}</>}

@@ -8,6 +8,7 @@ import {stopLive} from "./live/liveController";
 import {useStore} from "./store/store";
 import {Chat} from "./components/Chat";
 import {ErrorBoundary} from "./components/ErrorBoundary";
+import {loadEducator, VerifyDialog} from "./components/Educator";
 import {Journey} from "./components/Journey";
 import {Stage} from "./components/Stage";
 import {TopBar} from "./components/TopBar";
@@ -17,6 +18,7 @@ export function App() {
     welcome();
     api.config().then(c => useStore.setState({gradium: c.gradium, stt: !!c.stt, tavily: !!c.tavily, model: c.model})).catch(() => {});
     loadHistory();
+    loadEducator();
     const stop = startAutosave();
     const leave = () => { flushSave(); };
     window.addEventListener("pagehide", leave);
@@ -31,6 +33,7 @@ export function App() {
         <Journey />
       </section>
       <ErrorBoundary what="chat"><Chat /></ErrorBoundary>
+      <VerifyDialog />
       <Toast />
     </>
   );

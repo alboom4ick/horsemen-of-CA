@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import explainer
+import verification
 from exprcheck import EXPR_HELP
 
 HERE = Path(__file__).resolve().parent
@@ -1062,10 +1063,85 @@ def api_experiments(req):
                         for o in (opts or []) if isinstance(o, dict) and o.get("title") and o.get("idea")][:3]}
 
 
+# ----------------------------------------------------------------------------------------------
+# Educator verification (Vonage Verify v2, email channel). See verification.py.
+# ----------------------------------------------------------------------------------------------
+EDUCATOR = {}          # lazily built context: store, client, domains, pending, limit
+EDUCATOR_LOCK = threading.Lock()
+PENDING_TTL = 15 * 60  # seconds a sent code stays usable on our side
+
+
+def educator_ctx():
+    with EDUCATOR_LOCK:
+        if not EDUCATOR:
+            key, secret = os.environ.get("VONAGE_API_KEY", "").strip(), os.environ.get("VONAGE_API_SECRET", "").strip()
+            if not key or not secret:
+                raise ApiError(503, "Educator verification isn't set up on this server (missing Vonage keys).")
+            EDUCATOR.update(
+                store=verification.Store(),
+                client=verification.Vonage(key, secret, brand=os.environ.get("VONAGE_BRAND", "Deep Zoom").strip(),
+                                           code_length=int(os.environ.get("VONAGE_CODE_LENGTH", "6") or 6),
+                                           url=os.environ.get("VONAGE_VERIFY_URL", verification.VERIFY_URL)),
+                domains=verification.load_domains(), pending={},
+                limit=int(os.environ.get("VERIFY_MAX_PER_HOUR", "3") or 3))
+        return EDUCATOR
+
+
+def api_educator_start(req):
+    ctx = educator_ctx()
+    c = verification.classify(req.get("email"), ctx["domains"])
+    if c["kind"] == "rejected":
+        raise ApiError(400, c["reason"])
+    if not ctx["store"].allow_code(c["email"], ctx["limit"]):
+        raise ApiError(429, "Too many codes for this address. Try again in an hour.")
+    try:
+        request_id = ctx["client"].start(c["email"])
+    except verification.VerifyError as e:
+        raise ApiError(e.status, str(e))
+    now = time.time()
+    for rid in [r for r, p in ctx["pending"].items() if now - p["t"] > PENDING_TTL]:
+        ctx["pending"].pop(rid, None)
+    ctx["pending"][request_id] = {**c, "t": now}   # the code is bound to this email on the server
+    return {"request": request_id, "kind": c["kind"],
+            "institution": c["institution"] if c["kind"] == "academic" else None}
+
+
+def api_educator_check(req):
+    ctx = educator_ctx()
+    rid, code = str(req.get("request") or ""), str(req.get("code") or "").strip()
+    p = ctx["pending"].get(rid)
+    if not p or time.time() - p["t"] > PENDING_TTL:
+        ctx["pending"].pop(rid, None)
+        raise ApiError(410, "This code has expired. Ask for a new one.")
+    if not code.isdigit():
+        raise ApiError(400, "Enter the code from the email (digits only).")
+    try:
+        result = ctx["client"].check(rid, code)
+    except verification.VerifyError as e:
+        raise ApiError(e.status, str(e))
+    if result == "wrong":
+        raise ApiError(400, "That code isn't right. Check the email and try again.")
+    ctx["pending"].pop(rid, None)
+    if result != "ok":
+        raise ApiError(410, "This code has expired. Ask for a new one.")
+    status = "verified" if p["kind"] == "academic" else "pending"
+    rec, token = ctx["store"].save_verified(p["email"], p["domain"], p["institution"], status)
+    return {"status": rec["status"], "institution": rec["institution"], "token": token}
+
+
+def api_educator_me(req):
+    rec = educator_ctx()["store"].by_token(req.get("token"))
+    if not rec:
+        raise ApiError(404, "Not verified on this server.")
+    return {"status": rec["status"], "institution": rec["institution"]}
+
+
 ROUTES = {"/api/level": api_level, "/api/options": api_options, "/api/draw": api_draw, "/api/verify": api_verify,
           "/api/simulate": api_simulate, "/api/whatif": api_whatif, "/api/experiment": api_experiment,
           "/api/experiments": api_experiments,
-          "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile}
+          "/api/explainer/propose": api_explainer_propose, "/api/explainer/compile": api_explainer_compile,
+          "/api/educator/start": api_educator_start, "/api/educator/check": api_educator_check,
+          "/api/educator/me": api_educator_me}
 MAX_BODY = 12 * 1024 * 1024      # a level PNG is ~1 MB; nothing legitimate is bigger than this
 RATE = {"limit": 240, "window": 60.0, "hits": {}, "lock": threading.Lock()}
 

@@ -50,7 +50,7 @@ export async function go(action: Action, rect?: DOMRect | null) {
   status(action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
   const typing = msgTyping();
   try {
-    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action});
+    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth});
     patchNode(id, {...lvl, state: "drawing"});
     replaceMsg(typing, {t: "level", nodeId: id});
     const voice = prepareVoice(lvl.narration);   // fetched in the background, played together with the picture
@@ -166,7 +166,7 @@ async function goWider(rootId: string, value: string) {
   status("Zooming out to the bigger picture…");
   const typing = msgTyping();
   try {
-    const lvl = await api.level({topic: get().topic ?? "", path: [], current: root.title, action: {type: "wider", value}});
+    const lvl = await api.level({topic: get().topic ?? "", path: [], current: root.title, action: {type: "wider", value}, depth: get().depth});
     const childLabel = lvl.contains_label || root.title;
     patchNode(id, {...lvl, state: "drawing", childLabel, childId: rootId, children: {["part:" + childLabel.toLowerCase()]: rootId}});
     replaceMsg(typing, {t: "level", nodeId: id});

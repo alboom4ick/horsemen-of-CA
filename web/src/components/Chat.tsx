@@ -6,6 +6,7 @@ import type {Direction} from "../lib/types";
 import {msgUser, toast, useStore, type Msg} from "../store/store";
 import {Icon} from "./Icon";
 import {History} from "./History";
+import {ProposalCard} from "./ProposalCard";
 
 const QUICK: [string, string][] = [["zoom in", "zoom in"], ["zoom out", "zoom out"], ["⚡ bring it to life", "bring it to life"], ["🧪 experiments", "experiments"], ["why is this important?", "Why is this important?"]];
 
@@ -38,6 +39,7 @@ function Message({m}: {m: Msg}) {
     case "typing": return <div className="card"><span className="typing"><i /><i /><i /></span></div>;
     case "whatif": return <div className="card"><div className="h"><span className="k">⚡</span>What if</div><div className="n">{m.text}</div></div>;
     case "level": return <LevelRow nodeId={m.nodeId} />;
+    case "proposal": return <ProposalCard nodeId={m.nodeId} skeleton={m.skeleton} built={m.built} />;
     case "options": return <Options nodeId={m.nodeId} items={m.items} wider={m.wider} />;
     case "experiments":
       return (

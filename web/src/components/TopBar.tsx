@@ -1,6 +1,7 @@
 import {navigate, restart, zoomOut} from "../app/controller";
 import {voiceChanged} from "../engine/narrator";
 import {chain, useStore} from "../store/store";
+import {DepthSwitch} from "./DepthSwitch";
 import {Icon, Logo} from "./Icon";
 
 export function TopBar() {
@@ -21,6 +22,7 @@ export function TopBar() {
         ))}
       </nav>
       <span className="sp" />
+      <DepthSwitch />
       <button className="tbtn" disabled={!cur} title="Zoom out to the previous level" onClick={zoomOut}><Icon name="zoomOut" />Zoom out</button>
       <button className={"tbtn" + (journeyOpen ? " on" : "")} title="Show or hide the journey map" onClick={() => useStore.setState({journeyOpen: !journeyOpen})}>
         <Icon name="journey" />Journey

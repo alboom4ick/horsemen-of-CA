@@ -2,7 +2,7 @@
    Every journey (a topic or an experiment) is one chat: its levels with pictures, the journey map and the messages.
    The chat on screen is saved automatically; switching chats keeps everything. Stored in IndexedDB (lib/db.ts). */
 import {db} from "../lib/db";
-import type {LevelNode} from "../lib/types";
+import type {Depth, LevelNode} from "../lib/types";
 import {stopSpeak} from "../engine/narrator";
 import {clearLayers, reveal} from "../engine/stage";
 import {stopLive} from "../live/liveController";
@@ -12,6 +12,7 @@ export type SessionKind = "explore" | "experiment";
 export interface SessionMeta { id: string; title: string; kind: SessionKind; createdAt: number; updatedAt: number; levels: number; }
 export interface SessionData {
   id: string; topic: string; nodes: Record<string, LevelNode>; order: string[]; cur: string | null; seq: number; messages: Msg[];
+  depth?: Depth;                // missing in chats saved before depth existed: "moderate"
 }
 
 const get = useStore.getState, set = useStore.setState;
@@ -42,7 +43,7 @@ function snapshot(): {data: SessionData; meta: SessionMeta} | null {
     nodes[id] = {...n, children, parent: n.parent && keep.has(n.parent) ? n.parent : null, verify: n.verify === "pending" ? null : n.verify};
   }
   const messages = s.messages.filter(m => m.t !== "typing" && (!("nodeId" in m) || keep.has(m.nodeId)));
-  const data: SessionData = {id: s.sessionId, topic: s.topic, nodes, order: done, cur: s.cur && keep.has(s.cur) ? s.cur : done[done.length - 1], seq: s.seq, messages};
+  const data: SessionData = {id: s.sessionId, topic: s.topic, nodes, order: done, cur: s.cur && keep.has(s.cur) ? s.cur : done[done.length - 1], seq: s.seq, messages, depth: s.depth};
   const meta: SessionMeta = {id: s.sessionId, title: s.topic, kind: kindOf(s), createdAt: createdAt || Date.now(), updatedAt: Date.now(), levels: done.length};
   const old = s.sessions.find(x => x.id === s.sessionId); if (old) meta.createdAt = old.createdAt;
   return {data, meta};
@@ -61,7 +62,7 @@ export async function flushSave() {
 export function startAutosave() {
   return useStore.subscribe((s, p) => {
     if (!s.sessionId || !s.topic) return;
-    if (s.nodes === p.nodes && s.messages === p.messages && s.cur === p.cur) return;
+    if (s.nodes === p.nodes && s.messages === p.messages && s.cur === p.cur && s.depth === p.depth) return;
     clearTimeout(saveTimer); saveTimer = window.setTimeout(flushSave, 900);
   });
 }
@@ -83,7 +84,7 @@ export async function openSession(id: string) {
   const meta = get().sessions.find(x => x.id === id);
   createdAt = meta?.createdAt ?? Date.now();
   syncMsgSeq(data.messages);
-  set({sessionId: id, topic: data.topic, nodes: data.nodes, order: data.order, cur: null, seq: data.seq, messages: data.messages, historyOpen: false, status: null});
+  set({sessionId: id, topic: data.topic, nodes: data.nodes, order: data.order, cur: null, seq: data.seq, messages: data.messages, depth: data.depth ?? "moderate", historyOpen: false, status: null});
   const n = data.cur ? data.nodes[data.cur] : null;
   if (n?.svg) reveal(n, "in");
   else set({started: false});

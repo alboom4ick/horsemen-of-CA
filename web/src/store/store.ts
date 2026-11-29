@@ -12,7 +12,7 @@ export type Msg =
   | {id: number; t: "experiments"; items: ExperimentOption[]};
 type NewMsg = Msg extends infer M ? (M extends {id: number} ? Omit<M, "id"> : never) : never;
 
-export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; }
+export interface LiveParamUi { id: string; label: string; unit?: string; min: number; max: number; value: number; widget?: "slider" | "toggle" | "select" | "stepper"; options?: string[]; }
 export interface LiveUi {
   title: string;
   explain: string;
@@ -22,6 +22,7 @@ export interface LiveUi {
   whatIf: string[];
   plots: number;
   tip: string;
+  presets: {label: string; set: Record<string, number>}[];
 }
 
 export interface AppState {

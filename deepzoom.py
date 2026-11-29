@@ -898,6 +898,7 @@ def api_explainer_compile(req):
         fix = [{"text": explainer.repair_text(err)}] if err else []
         raw = gemini(explainer.SYSTEM_COMPILE, content + fix, LIVE_THINKING)
         try:
+            raw = explainer.lock_scope(raw, skeleton)   # the learner's "leave out" terms are always enforced
             explainer.check_lock(raw, skeleton)
             spec = explainer.validate_explainer(raw, keys)
             sim = validate_spec(explainer.compile_to_simspec(spec), keys)
@@ -907,6 +908,8 @@ def api_explainer_compile(req):
             err = e.errors
         except ValueError as e:
             err = [str(e)]
+        except (TypeError, KeyError, AttributeError, IndexError) as e:   # a shape the validator missed: repair, never a 500
+            err = [f"the spec has an unexpected shape ({type(e).__name__}: {e}); follow the schema exactly"]
         print(f"    explainer rejected: {'; '.join(err)}")
     if result is None:
         raise ApiError(502, "Gemini could not build a valid explainer: " + "; ".join(err))

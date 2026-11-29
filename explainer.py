@@ -12,6 +12,10 @@ ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
 IDENT_MAX = 24  # deepzoom.py IDENT length; generated ids must fit
 RESERVED_IDS = {"stage", "t", "pi"}
 RESERVED_PREFIXES = ("st_", "tm_", "rt_")
+# Label limits as in explainer-spec.schema.json; process labels become stepper options. The compiler appends up to
+# 20 chars (": rate", " time in state"), so deepzoom.validate_spec keeps LABEL_MAX + 20.
+LABEL_LIMITS = {"objects": 40, "quantities": 40, "controls": 40, "processes": 60}
+LABEL_MAX = max(LABEL_LIMITS.values())
 REQUIRED_TOP = ("spec_version", "meta", "scope", "objects", "quantities", "processes")
 PROCESS_TYPES = ("dynamics", "reaction", "transport", "transition", "agents", "law", "event", "sequence")
 
@@ -35,7 +39,7 @@ class SpecError(ValueError):
 def atom_counts(formula):
     """'C6H12O6' -> {'C': 6, 'H': 12, 'O': 6}. Plain formulas only (no parentheses)."""
     out = {}
-    for el, n in re.findall(r"([A-Z][a-z]?)(\d*)", formula or ""):
+    for el, n in re.findall(r"([A-Z][a-z]?)(\d*)", formula if isinstance(formula, str) else ""):
         out[el] = out.get(el, 0) + (int(n) if n else 1)
     return out
 
@@ -110,8 +114,17 @@ def _check_limits(c):
             c.err(f"narration[{i}].say: {len(n['say'])} chars > {lim['narration_chars']} allowed at depth '{depth}'")
 
 
+def _check_labels(c):
+    for kind in ("objects", "quantities", "processes"):
+        for i, x in enumerate(_dicts(c.spec.get(kind))):
+            if "label" in x and (not isinstance(x["label"], str) or len(x["label"]) > LABEL_LIMITS[kind]):
+                c.err(f"{kind}[{i}].label: must be a string of at most {LABEL_LIMITS[kind]} characters")
+
+
 def _check_objects_quantities(c):
     for i, o in enumerate(_dicts(c.spec.get("objects"))):
+        if o.get("formula") is not None and not isinstance(o["formula"], str):
+            c.err(f"objects[{i}].formula: {o['formula']!r} must be a string such as 'C6H12O6'")
         if o.get("inside") is not None:
             c.ref(f"objects[{i}].inside", o["inside"], c.objects, "object")
         if c.part_keys is not None and o.get("part") is not None and o["part"] not in c.part_keys:
@@ -137,7 +150,8 @@ def _count_for(c, species, where):
 
 
 def _formula(c, species):
-    return _dict(c.objects.get(species) if isinstance(species, str) else None).get("formula")
+    f = _dict(c.objects.get(species) if isinstance(species, str) else None).get("formula")
+    return f if isinstance(f, str) else None   # a non-string formula is reported by _check_objects_quantities
 
 
 def _check_reaction(c, path, p):
@@ -156,8 +170,8 @@ def _check_reaction(c, path, p):
         c.expr(f"{path}.rate", p["rate"])
     for _, _, t in terms:
         n = t.get("n")
-        if isinstance(n, bool) or not isinstance(n, (int, float)):
-            c.err(f"{path}: coefficient n {n!r} of '{t.get('species')}' must be a number")
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) or n <= 0:
+            c.err(f"{path}: coefficient n {n!r} of '{t.get('species')}' must be a number > 0")
     for el in _list(p.get("balance_check")):
         sums = {}
         for side in ("reactants", "products"):
@@ -209,6 +223,9 @@ def _check_transition(c, path, p):
                 c.err(f"{path}.transitions[{j}].{key}: '{t.get(key)}' is not one of the states")
         if t.get("when") is not None:
             c.expr(f"{path}.transitions[{j}].when", t["when"])
+        a = t.get("after")
+        if a is not None and (isinstance(a, bool) or not isinstance(a, (int, float)) or not math.isfinite(a) or a < 0):
+            c.err(f"{path}.transitions[{j}].after: {a!r} must be a number of seconds >= 0")
 
 
 def _check_agents(c, path, p):
@@ -217,6 +234,8 @@ def _check_agents(c, path, p):
     for j, r in enumerate(_dicts(p.get("rules"))):
         if r.get("kind") in ("mutation", "migration"):
             c.err(f"{path}.rules[{j}].kind: '{r['kind']}' is not supported in v1")
+        if not isinstance(r.get("rate"), str):
+            c.err(f"{path}.rules[{j}].rate: required (an expression string such as '0.1')")
         for key in ("rate", "when"):
             if r.get(key) is not None:
                 c.expr(f"{path}.rules[{j}].{key}", r[key])
@@ -382,15 +401,16 @@ def _check_narration_challenge(c):
 
 
 def _check_excludes(c):
-    terms = [str(t).lower() for t in _list(_dict(c.spec.get("scope")).get("excludes")) if str(t).strip()]
+    terms = [str(t).strip().lower() for t in _list(_dict(c.spec.get("scope")).get("excludes")) if str(t).strip()]
     texts = []
     for kind in ("objects", "quantities", "processes"):
         texts += [(f"{kind}[{i}].label", x.get("label")) for i, x in enumerate(_dicts(c.spec.get(kind)))]
     texts += [(f"narration[{i}].say", n.get("say")) for i, n in enumerate(_dicts(c.spec.get("narration")))]
     texts += [(f"processes[{i}].say", p.get("say")) for i, p in enumerate(_dicts(c.spec.get("processes")))]
+    pats = [(term, re.compile(r"(?<![0-9a-z])" + re.escape(term) + r"(?![0-9a-z])")) for term in terms]
     for path, text in texts:
-        for term in terms:
-            if isinstance(text, str) and term in text.lower():
+        for term, pat in pats:   # whole words: excluding 'O2' does not reject 'CO2'
+            if isinstance(text, str) and pat.search(text.lower()):
                 c.err(f"{path}: contains the excluded term '{term}'")
 
 
@@ -403,7 +423,7 @@ def validate_explainer(spec, part_keys=None):
     if spec.get("spec_version", SPEC_VERSION) != SPEC_VERSION:
         errs.append(f"spec_version: must be '{SPEC_VERSION}'")
     c = _Ctx(spec, part_keys, errs)
-    for check in (_check_limits, _check_ids, _check_objects_quantities, _check_processes, _check_derived_cycles,
+    for check in (_check_limits, _check_ids, _check_labels, _check_objects_quantities, _check_processes, _check_derived_cycles,
                   _check_controls_presets, _check_views, _check_narration_challenge, _check_excludes):
         check(c)
     if errs:
@@ -678,23 +698,52 @@ DEPTH_MEANING = {
 }
 
 
+def _strings(errs, path, v):
+    """A list of strings at `path` (a missing list becomes []); anything else is reported."""
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        errs.append(f"{path}: must be a list of strings")
+        return []
+    return v
+
+
 def validate_skeleton(sk):
-    """Checks the proposed/approved skeleton; returns a deep copy or raises SpecError."""
+    """Checks the proposed/approved skeleton; returns a deep copy or raises SpecError.
+    The browser renders it as is, so every list and string it reads is guaranteed here (missing lists become [])."""
     if not isinstance(sk, dict):
         raise SpecError(["skeleton: must be a JSON object"])
     sk = copy.deepcopy(sk)
     errs = []
-    depth = _dict(sk.get("meta")).get("depth")
+    if not isinstance(sk.get("meta"), dict):
+        raise SpecError(["meta: must be a JSON object with depth"])
+    meta = sk["meta"]
+    depth = meta.get("depth")
     if depth not in DEPTHS:
         raise SpecError([f"meta.depth: {depth!r} is not one of {', '.join(DEPTHS)}"])
+    for k in ("topic", "title", "domain", "level", "language"):
+        if meta.get(k) is None:
+            if k != "language":
+                meta[k] = ""
+        elif not isinstance(meta[k], str):
+            errs.append(f"meta.{k}: must be a string")
+    sk["learning_goals"] = _strings(errs, "learning_goals", sk.get("learning_goals"))
+    scope = sk.get("scope", {})
+    if not isinstance(scope, dict):
+        errs.append("scope: must be an object {includes, excludes, simplifications}")
+        scope = {}
+    sk["scope"] = {**scope, **{k: _strings(errs, f"scope.{k}", scope.get(k)) for k in ("includes", "excludes", "simplifications")}}
     lim = LIMITS_BY_DEPTH[depth]
     for key in ("objects", "processes", "controls", "learning_goals"):
         n = len(_list(sk.get(key)))
         if n > lim[key]:
             errs.append(f"{key}: {n} > {lim[key]} allowed at depth '{depth}'")
+    seen = {}   # one id namespace: an object, a process and a control never share an id
     for key, extra in (("objects", "kind"), ("processes", "type"), ("controls", "widget")):
-        seen = set()
-        for i, item in enumerate(_list(sk.get(key))):
+        if sk.get(key) is not None and not isinstance(sk[key], list):
+            errs.append(f"{key}: must be a list")
+        sk[key] = _list(sk.get(key))
+        for i, item in enumerate(sk[key]):
             if not isinstance(item, dict):
                 errs.append(f"{key}[{i}]: must be an object")
                 continue
@@ -702,45 +751,75 @@ def validate_skeleton(sk):
             if not isinstance(iid, str) or not ID_RE.match(iid):
                 errs.append(f"{key}[{i}].id: {iid!r} must match ^[a-z][a-z0-9_]{{0,19}}$")
             elif iid in seen:
-                errs.append(f"{key}[{i}].id: '{iid}' is duplicated")
+                errs.append(f"{key}[{i}].id: '{iid}' is already used by {seen[iid]}; objects, processes and controls "
+                            "need different ids")
             elif iid in RESERVED_IDS or iid in RESERVED or iid.startswith(RESERVED_PREFIXES):
                 errs.append(f"{key}[{i}].id: '{iid}' is reserved (stage, t, pi, function names, st_*, tm_*, rt_*)")
             else:
-                seen.add(iid)
+                seen[iid] = f"{key}[{i}]"
+            lab = item.get("label")
+            if not isinstance(lab, str) or not lab.strip() or len(lab) > LABEL_LIMITS[key]:
+                errs.append(f"{key}[{i}].label: required, a string of at most {LABEL_LIMITS[key]} characters")
             if not isinstance(item.get(extra), str) or not item.get(extra):
                 errs.append(f"{key}[{i}].{extra}: required")
             elif key == "processes" and item[extra] not in PROCESS_TYPES:
                 errs.append(f"processes[{i}].type: '{item[extra]}' is not one of {', '.join(PROCESS_TYPES)}")
             elif key == "controls" and item[extra] not in SKELETON_WIDGETS:
                 errs.append(f"controls[{i}].widget: '{item[extra]}' is not one of {', '.join(SKELETON_WIDGETS)}")
-    if not _list(sk.get("objects")):
+    if not sk["objects"]:
         errs.append("objects: at least one object is required")
-    if not _list(sk.get("processes")):
+    if not sk["processes"]:
         errs.append("processes: at least one process is required")
     if errs:
         raise SpecError(errs)
     return sk
 
 
+def lock_scope(spec, skeleton):
+    """A copy of spec whose scope.excludes also holds every term the learner's approved skeleton leaves out
+    (skeleton terms first, order kept, case-insensitive duplicates dropped)."""
+    if not isinstance(spec, dict):
+        return spec
+    spec = copy.deepcopy(spec)
+    scope = spec["scope"] = _dict(spec.get("scope"))
+    out, seen = [], set()
+    for t in _list(_dict(_dict(skeleton).get("scope")).get("excludes")) + _list(scope.get("excludes")):
+        if isinstance(t, str) and t.strip() and t.strip().lower() not in seen:
+            seen.add(t.strip().lower())
+            out.append(t)
+    scope["excludes"] = out
+    return spec
+
+
 def check_lock(spec, skeleton):
-    """The compiled spec may only use the approved skeleton's ids, depth and process types."""
+    """The compiled spec uses exactly the approved skeleton: its depth, its object/process/control ids (none added,
+    none dropped) and its process types."""
     spec, skeleton, errs = _dict(spec), _dict(skeleton), []
     sd, kd = _dict(spec.get("meta")).get("depth"), _dict(skeleton.get("meta")).get("depth")
     if sd != kd:
         errs.append(f"meta.depth: '{sd}' differs from the approved skeleton's depth '{kd}'")
     for key in ("objects", "processes"):
-        allowed = {x.get("id") for x in _dicts(skeleton.get(key))}
+        allowed = [x.get("id") for x in _dicts(skeleton.get(key))]
+        have = {x.get("id") for x in _dicts(spec.get(key))}
         for x in _dicts(spec.get(key)):
             if x.get("id") not in allowed:
                 errs.append(f"{key}: '{x.get('id')}' is not in the approved skeleton")
+        for a in allowed:
+            if a not in have:
+                errs.append(f"{key}: '{a}' is in the approved skeleton but missing")
     types = {p.get("id"): p.get("type") for p in _dicts(skeleton.get("processes"))}
     for p in _dicts(spec.get("processes")):
         if p.get("id") in types and p.get("type") != types[p["id"]]:
             errs.append(f"processes: '{p['id']}' has type '{p.get('type')}', the approved skeleton says '{types[p['id']]}'")
-    ctl = {c.get("id") for c in _dicts(skeleton.get("controls"))}
+    ctl = [c.get("id") for c in _dicts(skeleton.get("controls"))]
     for q in _dicts(spec.get("quantities")):
         if q.get("role") in ("param", "bool", "enum") and q.get("id") not in ctl:
             errs.append(f"quantities: {q.get('role')} quantity '{q.get('id')}' is not a control in the approved skeleton")
+    qids = {q.get("id") for q in _dicts(spec.get("quantities"))}
+    driven = {c.get("quantity") for c in _dicts(spec.get("controls"))}
+    for a in ctl:
+        if a not in qids or a not in driven:
+            errs.append(f"controls: approved control '{a}' needs a quantity with id '{a}' and an entry in controls")
     if errs:
         raise SpecError(errs)
 
@@ -766,13 +845,15 @@ COMPILE_RULES = [
     "Presets may set only param, bool or enum quantities.",
     "Widget pairing: drag needs a state quantity; slider, select and toggle need a param, enum or bool quantity.",
     "objects.part and every binding part must be a key from PARTS; with no PARTS, leave part out.",
-    "scope.excludes terms (case-insensitive) may not appear in any label (objects, quantities, processes), narration text, "
+    "scope.excludes terms (case-insensitive, as whole words) may not appear in any label (objects, quantities, processes), narration text, "
     "process name or say.",
     "Every reactant, product and transported species needs a count quantity (role count) whose 'of' is that object "
     "(and 'in' the compartment when compartments are used): a transport process needs one for its 'from' compartment AND "
     "one for its 'to' compartment; molecules named in a balance_check need a formula, and the atoms of each element must "
     "balance exactly between reactants and products.",
     "Preset values: numbers within [min, max] for params, true/false for bool, an option from 'values' for enum.",
+    "Labels are strings: objects and quantities at most 40 characters, processes at most 60; formula is a string such as 'C6H12O6'; reaction coefficients n "
+    "are numbers > 0; transition 'after' is a number of seconds >= 0; every agents rule has a 'rate' expression string.",
     "Every derived quantity has an 'expr' string. views.readouts is a list of quantity id STRINGS (not objects) and "
     "views.plots 'x', 'y' and 'series' hold declared quantity ids (x may also be 't' for a time plot); each views.particles entry has 'of' (an object id), 'count_from' (a count quantity id) "
     "and 'in' (a compartment object id).",
@@ -812,25 +893,30 @@ SYSTEM_PROPOSE = envelope(
     'ONLY a JSON object {"meta": {topic,title,domain,level,language,depth}, "learning_goals": [str], '
     '"scope": {includes[], excludes[], simplifications[]}, "objects": [{id,label,kind}], '
     '"processes": [{id,label,type}], "controls": [{id,label,widget}]}. The skeleton only: no equations, no bindings. '
-    "ids match ^[a-z][a-z0-9_]{0,19}$. A control id is the id of the quantity it will drive.",
+    "ids match ^[a-z][a-z0-9_]{0,19}$. A control id is the id of the quantity it will drive. Objects, processes and "
+    "controls share one id namespace: an object 'oxygen' and a control 'oxygen_on', never the same id.",
     ["Object, process and control counts and learning goals stay within the limits of the requested meta.depth (see DEPTH).",
      f"Choose each process type from {', '.join(PROCESS_TYPES)}: {_PROCESS_HINTS}.",
      "scope.excludes lists 2-5 tempting but off-topic items; they may not appear in any label.",
      "scope.simplifications states every illustrative number (for example 'about 30 ATP per glucose').",
      "Control widgets: slider, toggle, select or stepper.",
+     "Every object, process and control has a 'label' string (objects and controls at most 40 characters, processes at "
+     "most 60); learning_goals and the "
+     "scope lists are lists of strings; meta.title is a string.",
      f"Object kind is one of: {', '.join(OBJECT_KINDS)}.",
      *ID_RULES,
      "Say only what is established science, at the requested depth."])
 
 SYSTEM_COMPILE = envelope(
     "simulation compiler",
-    {"inputs": "TOPIC, LEVEL, NARRATION, SKELETON (the approved skeleton JSON), PARTS (SVG parts, may be empty) and VIEWBOX "
-               "are given in the user message",
+    {"inputs": "TOPIC, LEVEL, NARRATION, EXPERIMENT BRIEF, SKELETON (the approved skeleton JSON), PARTS (SVG parts, may be "
+               "empty) and VIEWBOX are given in the user message",
      "DEPTH": depth_block(), "EXPR_HELP": EXPR_HELP},
     "Return a full ExplainerSpec 1.0 that uses ONLY the object, process and control ids of the approved skeleton and keeps its "
     "meta.depth, scope and process types.",
     "ONLY the ExplainerSpec JSON object. Schema summary: " + SCHEMA_SUMMARY.replace("\n", " "),
-    ["Use only skeleton object, process and control ids; never add or rename them, never change meta.depth or a process type.",
+    ["Use every skeleton object, process and control id, and only those; never add, drop or rename them, never change "
+     "meta.depth or a process type. Keep all of the skeleton's scope.excludes.",
      *ID_RULES, *COMPILE_RULES,
      "Every param, bool and enum quantity is a skeleton control id and has an entry in controls.",
      "Keep counts per molecule species (role count, 'of' the species) and give formulas on molecules so reactions balance; "

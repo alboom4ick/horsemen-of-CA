@@ -531,7 +531,7 @@ def validate_spec(spec, part_keys, strict=True):
         return i
 
     out["state"] = []
-    for x in items("state", 12):
+    for x in items("state", 24):
         i = new_id(x, "state")
         out["state"].append({"id": i, "label": str(x.get("label") or i)[:40], "unit": str(x.get("unit") or "")[:12],
                              "init": num(x.get("init"), 0.0)})
@@ -556,7 +556,7 @@ def validate_spec(spec, part_keys, strict=True):
             out["params"][-1]["options"] = opts[:8]
 
     out["derived"] = []
-    for x in items("derived", 10):
+    for x in items("derived", 24):
         try:
             e = check_expr(x.get("expr", ""), names)   # may only use what is declared above it
             i = new_id(x, "derived")
@@ -622,7 +622,7 @@ def validate_spec(spec, part_keys, strict=True):
         if any(x["part"] == child for x in out["attach"]):
             continue   # one parent per part
         out["attach"].append({"part": child, "to": parent, "mode": "pin" if at.get("mode") == "pin" else "rigid"})
-    if not out["bindings"]:
+    if not out["bindings"] and keys:   # a picture with no parts (an ExplainerSpec diagram) has nothing to bind
         raise ValueError("no valid binding: at least one part of the picture must move (use the exact PARTS keys: "
                          + ", ".join(sorted(keys)) + ")")
 

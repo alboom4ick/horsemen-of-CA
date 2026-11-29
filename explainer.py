@@ -388,10 +388,118 @@ WIDGETS = ("slider", "toggle", "select", "stepper")
 _PASSTHROUGH_VIEWS = ("bindings", "attach", "vectors", "trails", "flows", "plots", "readouts")
 
 
+MAX_STATE, MAX_DERIVED, MAX_PARAMS, MAX_EXPR = 24, 24, 8, 400   # deepzoom.validate_spec limits
+
+
+def _fmt(n):
+    return str(int(n)) if float(n).is_integer() else repr(float(n))
+
+
+def _reaction(c, p):
+    """Mass-action-like term per species: (net coefficient)*(rate)*(availability of the scarcest reactant)."""
+    where, rate = p.get("where"), str(p.get("rate", "1"))
+    avail = [f"clamp({_count_for(c, t['species'], where)['id']}/{_fmt(t['n'])}, 0, 1)" for t in _dicts(p.get("reactants"))]
+    a = "1" if not avail else avail[0] if len(avail) == 1 else f"min({', '.join(avail)})"
+    net = {}
+    for side, sign in (("reactants", -1), ("products", 1)):
+        for t in _dicts(p.get(side)):
+            qid = _count_for(c, t["species"], where)["id"]
+            net[qid] = net.get(qid, 0) + sign * t["n"]
+    return {q: [f"{_fmt(n)}*({rate})*({a})"] for q, n in net.items() if n}
+
+
+def _transport(c, p):
+    sp = p.get("species")
+    n_from, n_to = (next(q["id"] for q in c.quantities.values()
+                         if q.get("role") == "count" and q.get("of") == sp and q.get("in") == p.get(k)) for k in ("from", "to"))
+    rate = str(p.get("rate", "1"))
+    flux = f"({rate})*clamp({n_from}, 0, 1)" if p.get("mode") == "active" else f"({rate})*({n_from} - {n_to})"
+    return {n_from: [f"-{flux}"], n_to: [flux]}
+
+
+def _agents(c, p):
+    cnt, kinds = p["count"], {}
+    for r in _dicts(p.get("rules")):
+        rate = f"({r['rate']})" + (f"*({r['when']} ? 1 : 0)" if r.get("when") is not None else "")
+        kinds.setdefault(r.get("kind"), []).append(rate)
+    parts = [(sign, f"{cnt}*({' + '.join(kinds[k])})") for k, sign in (("birth", ""), ("death", "-"), ("selection", "-"))
+             if k in kinds]
+    if not parts:
+        return {}
+    term = parts[0][0] + parts[0][1] + "".join(f" {'-' if s else '+'} {x}" for s, x in parts[1:])
+    return {cnt: [term]}
+
+
+def _transition(p, gate):
+    """State machine: st_<pid> holds the state index, tm_<pid> the time spent in it; transitions are events."""
+    pid, states = p["id"], [s for s in _list(p.get("states")) if isinstance(s, str)]
+    st, tm = f"st_{pid}", f"tm_{pid}"
+    new_states = [{"id": st, "label": f"{p.get('label', pid)} state", "unit": "", "init": states.index(p["initial"])},
+                  {"id": tm, "label": f"{p.get('label', pid)} time in state", "unit": "s", "init": 0}]
+    events = []
+    for tr in _dicts(p.get("transitions")):
+        when = f"{st} == {states.index(tr['from'])}"
+        if tr.get("when") is not None:
+            when += f" && ({tr['when']})"
+        if tr.get("after") is not None:
+            when += f" && {tm} >= {_fmt(tr['after'])}"
+        if gate is not None:
+            when += f" && stage >= {gate}"
+        events.append({"when": when, "set": {st: str(states.index(tr["to"])), tm: "0"}, "say": ""})
+    derived = [{"id": f"{pid}_{s}", "label": f"{p.get('label', pid)}: {s}", "unit": "", "expr": f"{st} == {i} ? 1 : 0"}
+               for i, s in enumerate(states)]
+    return {st: ["0"], tm: ["1"]}, new_states, derived, events
+
+
+def _sequence(spec, p):
+    """The stage counter: a stepper param (advance 'click') or a time-driven derived (advance 'auto', 4 s per stage)."""
+    procs = {x["id"]: x for x in _dicts(spec.get("processes")) if isinstance(x.get("id"), str)}
+    steps = [s for s in _list(p.get("steps")) if isinstance(s, str)]
+    label, params, derived = p.get("label", "Stage"), [], []
+    if p.get("advance", "click") == "auto":
+        derived.append({"id": "stage", "label": label, "unit": "", "expr": f"min(floor(t/4), {len(steps) - 1})"})
+    else:
+        params.append({"id": "stage", "label": label, "unit": "", "value": 0, "min": 0, "max": len(steps) - 1,
+                       "widget": "stepper", "options": [procs[s].get("label", s) for s in steps]})
+    events = [{"when": f"stage >= {steps.index(n['at'])}", "set": {}, "say": n.get("say", "")}
+              for n in _dicts(spec.get("narration")) if n.get("at") in steps]
+    return params, derived, events
+
+
 def _process_terms(spec):
-    """Single dispatch point for reaction/transport/agents/transition/sequence processes (filled in Task 4).
+    """Single dispatch point for reaction/transport/agents/transition/sequence processes.
     Returns (equation_terms: dict[state_id, list[str]], extra_states, extra_params, extra_derived, extra_events)."""
-    return {}, [], [], [], []
+    c = _Ctx(spec, None, [])
+    terms, states, params, derived, events = {}, [], [], [], []
+    seq = next((p for p in c.processes.values() if p.get("type") == "sequence"), None)
+    gate_of = {s: k for k, s in enumerate(_list(seq.get("steps")))} if seq else {}
+    if seq:
+        params, derived, events = _sequence(spec, seq)
+    for p in _dicts(spec.get("processes")):
+        t, k = p.get("type"), gate_of.get(p.get("id"))
+        if t == "transition":
+            out, st, dv, ev = _transition(p, k)
+            states, derived, events = states + st, derived + dv, events + ev
+        elif t in ("reaction", "transport", "agents"):
+            out = {"reaction": _reaction, "transport": _transport, "agents": _agents}[t](c, p)
+            if k is not None:
+                out = {q: [f"({x})*step(stage - {k} + 0.5)" if t == "agents" else f"{x}*step(stage - {k} + 0.5)"
+                           for x in xs] for q, xs in out.items()}
+        else:
+            continue
+        for q, xs in out.items():
+            terms.setdefault(q, []).extend(xs)
+    return terms, states, params, derived, events
+
+
+def _check_sizes(sim):
+    """deepzoom.validate_spec would cut these lists or reject the expressions; fail loudly instead."""
+    errs = [f"{k}: {len(sim[k])} > {n} allowed in a SimSpec"
+            for k, n in (("state", MAX_STATE), ("derived", MAX_DERIVED), ("params", MAX_PARAMS)) if len(sim[k]) > n]
+    exprs = list(sim["equations"].items()) + [(d["id"], d["expr"]) for d in sim["derived"]]
+    errs += [f"expression for '{k}' is {len(e)} chars > {MAX_EXPR}" for k, e in exprs if len(e) > MAX_EXPR]
+    if errs:
+        raise SpecError(errs)
 
 
 def _num(v, default=0):
@@ -494,7 +602,8 @@ def compile_to_simspec(spec):
 
     start = next((n.get("say") for n in _dicts(spec.get("narration")) if n.get("at") == "start"), None)
     goals = _list(spec.get("learning_goals"))
-    events = [{"when": p["when"], "set": _dict(p.get("set")), "say": p.get("say", "")}
+    told = {n["at"]: n.get("say", "") for n in _dicts(spec.get("narration")) if isinstance(n.get("at"), str)}
+    events = [{"when": p["when"], "set": _dict(p.get("set")), "say": p.get("say") or told.get(p["id"], "")}
               for p in procs if p.get("type") == "event"] + x_events
     views = _dict(spec.get("views"))
     sim = {"title": _dict(spec.get("meta")).get("title", ""), "explain": start or (goals[0] if goals else ""),
@@ -509,4 +618,5 @@ def compile_to_simspec(spec):
     for k in ("challenge", "what_if"):
         if k in spec:
             sim[k] = copy.deepcopy(spec[k])
+    _check_sizes(sim)
     return sim

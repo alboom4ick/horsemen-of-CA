@@ -1,0 +1,162 @@
+{
+  "title": "Cellular respiration",
+  "explain": "Your cells burn glucose without a flame. They take it apart in three stages, catching its energy as ATP.",
+  "time_scale": 1,
+  "state": [
+    {
+      "id": "n_glucose",
+      "label": "Glucose",
+      "unit": "molecules",
+      "init": 1
+    },
+    {
+      "id": "n_pyruvate",
+      "label": "Pyruvate",
+      "unit": "molecules",
+      "init": 0
+    },
+    {
+      "id": "n_o2",
+      "label": "Oxygen",
+      "unit": "molecules",
+      "init": 6
+    },
+    {
+      "id": "n_co2",
+      "label": "Carbon dioxide",
+      "unit": "molecules",
+      "init": 0
+    },
+    {
+      "id": "n_h2o",
+      "label": "Water",
+      "unit": "molecules",
+      "init": 6
+    },
+    {
+      "id": "n_atp",
+      "label": "ATP made",
+      "unit": "molecules",
+      "init": 0
+    },
+    {
+      "id": "n_carriers",
+      "label": "Loaded carriers",
+      "unit": "molecules",
+      "init": 0
+    }
+  ],
+  "params": [
+    {
+      "id": "oxygen_on",
+      "label": "Oxygen available",
+      "unit": "1",
+      "value": 1,
+      "min": 0,
+      "max": 1,
+      "widget": "toggle"
+    },
+    {
+      "id": "stage",
+      "label": "Three stages",
+      "unit": "",
+      "value": 0,
+      "min": 0,
+      "max": 2,
+      "widget": "stepper",
+      "options": [
+        "Glycolysis (cytoplasm)",
+        "Krebs cycle (mitochondrial matrix)",
+        "Electron transport chain (inner membrane)"
+      ]
+    }
+  ],
+  "derived": [],
+  "equations": {
+    "n_glucose": "-1*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)",
+    "n_pyruvate": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (-2*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5))",
+    "n_o2": "-6*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5)",
+    "n_co2": "6*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)",
+    "n_h2o": "(-6*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (12*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))",
+    "n_atp": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (2*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (26*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))",
+    "n_carriers": "(2*(1)*(clamp(n_glucose/1, 0, 1))*step(stage - 0 + 0.5)) + (10*(oxygen_on ? 1 : 0)*(min(clamp(n_pyruvate/2, 0, 1), clamp(n_h2o/6, 0, 1)))*step(stage - 1 + 0.5)) + (-12*(oxygen_on ? 1 : 0)*(min(clamp(n_carriers/12, 0, 1), clamp(n_o2/6, 0, 1)))*step(stage - 2 + 0.5))"
+  },
+  "events": [
+    {
+      "when": "!oxygen_on",
+      "set": {
+        "n_o2": "0"
+      },
+      "say": "Without oxygen the Krebs cycle and the electron transport chain stop. Only the 2 ATP from glycolysis remain."
+    },
+    {
+      "when": "stage >= 0",
+      "set": {},
+      "say": "In the cytoplasm, glucose splits into two pyruvate. That already pays two ATP."
+    },
+    {
+      "when": "stage >= 1",
+      "set": {},
+      "say": "Inside the mitochondrion, the carbon leaves as carbon dioxide, the gas you breathe out."
+    },
+    {
+      "when": "stage >= 2",
+      "set": {},
+      "say": "Finally, oxygen takes the electrons and becomes water. This step makes most of the ATP."
+    }
+  ],
+  "presets": [],
+  "plots": [
+    {
+      "title": "ATP made per stage",
+      "series": [
+        "n_atp"
+      ]
+    }
+  ],
+  "readouts": [
+    "n_atp",
+    "n_co2",
+    "n_o2",
+    "n_h2o"
+  ],
+  "particles": [
+    {
+      "part": null,
+      "count_from": "n_glucose",
+      "color": "#D97757",
+      "motion": "drift",
+      "max": 30
+    },
+    {
+      "part": null,
+      "count_from": "n_pyruvate",
+      "color": "#3E7CB1",
+      "motion": "drift",
+      "max": 30
+    },
+    {
+      "part": null,
+      "count_from": "n_co2",
+      "color": "#4F7F45",
+      "motion": "random_walk",
+      "max": 30
+    },
+    {
+      "part": null,
+      "count_from": "n_atp",
+      "color": "#8E5BB5",
+      "motion": "random_walk",
+      "max": 30
+    }
+  ],
+  "challenge": {
+    "goal": "Find out how much ATP a cell makes without oxygen",
+    "check": "!oxygen_on && abs(n_atp - 2) < 0.1"
+  },
+  "what_if": [
+    "What if there is no oxygen?",
+    "Where does the CO2 I breathe out come from?",
+    "Why not burn glucose in one step?"
+  ]
+}

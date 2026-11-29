@@ -1,0 +1,158 @@
+{
+  "title": "Photosynthesis",
+  "explain": "A leaf is a sugar factory powered by light. Watch where every atom goes.",
+  "time_scale": 1,
+  "state": [
+    {
+      "id": "n_h2o",
+      "label": "Water",
+      "unit": "molecules",
+      "init": 60
+    },
+    {
+      "id": "n_co2",
+      "label": "Carbon dioxide",
+      "unit": "molecules",
+      "init": 30
+    },
+    {
+      "id": "n_o2",
+      "label": "Oxygen released",
+      "unit": "molecules",
+      "init": 0
+    },
+    {
+      "id": "n_glucose",
+      "label": "Glucose made",
+      "unit": "molecules",
+      "init": 0
+    },
+    {
+      "id": "n_carriers",
+      "label": "Charged carriers",
+      "unit": "molecules",
+      "init": 0
+    }
+  ],
+  "params": [
+    {
+      "id": "light",
+      "label": "Light intensity",
+      "unit": "%",
+      "value": 60,
+      "min": 0,
+      "max": 100,
+      "widget": "slider"
+    },
+    {
+      "id": "co2_ppm",
+      "label": "CO2 in the air",
+      "unit": "ppm",
+      "value": 420,
+      "min": 100,
+      "max": 1200,
+      "widget": "slider"
+    }
+  ],
+  "derived": [
+    {
+      "id": "o2_rate",
+      "label": "Oxygen per second",
+      "unit": "molecules/s",
+      "expr": "0.05*light"
+    },
+    {
+      "id": "stage",
+      "label": "Two stages",
+      "unit": "",
+      "expr": "min(floor(t/4), 1)"
+    }
+  ],
+  "equations": {
+    "n_h2o": "(-12*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)) + (6*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5))",
+    "n_co2": "-6*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5)",
+    "n_o2": "6*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)",
+    "n_glucose": "1*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5)",
+    "n_carriers": "(1*(0.01*light)*(clamp(n_h2o/12, 0, 1))*step(stage - 0 + 0.5)) + (-1*(0.6*co2_ppm/(co2_ppm + 300))*(min(clamp(n_co2/6, 0, 1), clamp(n_carriers/1, 0, 1)))*step(stage - 1 + 0.5))"
+  },
+  "events": [
+    {
+      "when": "stage >= 0",
+      "set": {},
+      "say": "Light splits water. The oxygen you breathe is released right here."
+    },
+    {
+      "when": "stage >= 1",
+      "set": {},
+      "say": "In the stroma, carbon dioxide is built into glucose, using the charged carriers."
+    }
+  ],
+  "presets": [
+    {
+      "label": "Night",
+      "set": {
+        "light": 0
+      }
+    },
+    {
+      "label": "Greenhouse with extra CO2",
+      "set": {
+        "light": 80,
+        "co2_ppm": 1000
+      }
+    }
+  ],
+  "plots": [
+    {
+      "title": "Glucose and oxygen over time",
+      "series": [
+        "n_glucose",
+        "n_o2"
+      ]
+    }
+  ],
+  "readouts": [
+    "n_glucose",
+    "n_o2",
+    "o2_rate"
+  ],
+  "particles": [
+    {
+      "part": null,
+      "count_from": "n_h2o",
+      "color": "#D97757",
+      "motion": "random_walk",
+      "max": 40
+    },
+    {
+      "part": null,
+      "count_from": "n_co2",
+      "color": "#3E7CB1",
+      "motion": "random_walk",
+      "max": 30
+    },
+    {
+      "part": null,
+      "count_from": "n_o2",
+      "color": "#4F7F45",
+      "motion": "drift",
+      "max": 30
+    },
+    {
+      "part": null,
+      "count_from": "n_glucose",
+      "color": "#8E5BB5",
+      "motion": "still",
+      "max": 30
+    }
+  ],
+  "challenge": {
+    "goal": "Make 2 glucose molecules as fast as you can",
+    "check": "n_glucose >= 2"
+  },
+  "what_if": [
+    "What happens at night?",
+    "What if we add more CO2?",
+    "Where does the oxygen come from?"
+  ]
+}

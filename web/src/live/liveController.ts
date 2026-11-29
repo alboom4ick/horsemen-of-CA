@@ -3,6 +3,7 @@ import {api} from "../lib/api";
 import {toPng} from "../lib/util";
 import {
   addMsg, addNode, msgErr, msgNote, msgTyping, nextId, node, patchNode, removeMsg, replaceMsg, setChild, status, titles, toast, useStore,
+  blockedReadOnly,
 } from "../store/store";
 import {narrate, stopSpeak} from "../engine/narrator";
 import {currentSvg, hidePart, holdZoom, releaseZoom, reveal} from "../engine/stage";
@@ -39,6 +40,7 @@ export async function proposeExplainer() {
   const n = node(get().cur);
   if (!n?.svg) return toast("Pick a topic first");
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg);
   if (LIVE.on) stopLive();
@@ -56,6 +58,7 @@ export async function proposeExplainer() {
 export async function approveProposal(nodeId: string, skeleton: ExplainerSkeleton) {
   const n = node(nodeId); if (!n?.svg) return;
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   if (get().cur !== nodeId) return toast("Go back to “" + n.title + "” to build it");
   const svg = currentSvg(); if (!svg) return;
   const idx = indexParts(svg);
@@ -105,6 +108,7 @@ export function stopLive() {
 
 /** "what if…": Gemini changes the running experiment. */
 export async function whatIf(question: string) {
+  if (blockedReadOnly()) return;
   const id = liveNodeId, n = node(id); if (!n || !n.sim || get().live.loading) return toast("Still working…");
   setLive({loading: true}); status("Thinking about “what if”…"); const typing = msgTyping();
   try {
@@ -125,6 +129,7 @@ export async function whatIf(question: string) {
 export async function goExperiment(idea: string) {
   idea = idea.trim(); if (!idea) return;
   if (get().busy || get().live.loading) return toast("Still working…");
+  if (blockedReadOnly()) return;
   if (LIVE.on) stopLive();
   if (!get().topic) {   // an experiment from the start screen is a chat of its own
     await beginSession();
@@ -154,6 +159,7 @@ export async function goExperiment(idea: string) {
 
 export async function askExperiments() {
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   const n = node(get().cur), typing = msgTyping();
   let opts;
   try { opts = (await api.experiments({topic: get().topic || "", path: titles(n)})).options; }

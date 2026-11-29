@@ -1,7 +1,10 @@
 // Small helpers shared by the stage, the journey map and LIVE.
 
-/** Several SVGs on one page share an id namespace: prefix each picture's ids so clip paths and gradients don't collide. */
+/** Several SVGs on one page share an id namespace: prefix each picture's ids so clip paths and gradients don't collide.
+    The prefix is spliced into attributes, so anything outside [A-Za-z0-9_-] is replaced (defense in depth: level ids
+    come from published wonderflows too, and the server already refuses odd ones). */
 export function scopeIds(s: string, p: string): string {
+  p = p.replace(/[^A-Za-z0-9_-]/g, "_");
   const ids = new Set([...s.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]));
   if (!ids.size) return s;
   return s.replace(/\sid="([^"]+)"/g, (_m, id) => ` id="${p}${id}"`)

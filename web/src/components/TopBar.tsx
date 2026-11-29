@@ -5,12 +5,15 @@ import {DepthSwitch} from "./DepthSwitch";
 import {EducatorButton} from "./Educator";
 import {Mark} from "./Brand";
 import {Icon} from "./Icon";
+import {PublishButton} from "./PublishDialog";
 
 export function TopBar() {
   const cur = useStore(s => s.cur);
   const nodes = useStore(s => s.nodes);
   const voice = useStore(s => s.voice);
   const journeyOpen = useStore(s => s.journeyOpen);
+  const shared = useStore(s => !!s.shared);
+  const atRoot = !(cur && nodes[cur]?.parent);
   const crumbs = chain(cur ? nodes[cur] ?? null : null);
   return (
     <div className="top">
@@ -24,16 +27,17 @@ export function TopBar() {
         ))}
       </nav>
       <span className="sp" />
-      <EducatorButton />
-      <DepthSwitch />
-      <button className="tbtn" disabled={!cur} title="Zoom out to the previous level" onClick={zoomOut}><Icon name="zoomOut" />Zoom out</button>
+      {!shared && <EducatorButton />}
+      {!shared && <DepthSwitch />}
+      <PublishButton />
+      <button className="tbtn" disabled={!cur || (shared && atRoot)} title="Zoom out to the previous level" onClick={zoomOut}><Icon name="zoomOut" />Zoom out</button>
       <button className={"tbtn" + (journeyOpen ? " on" : "")} title="Show or hide the journey map" onClick={() => useStore.setState({journeyOpen: !journeyOpen})}>
         <Icon name="journey" />Journey
       </button>
       <button className={"tbtn" + (voice ? " on" : "")} title="Narration on/off" onClick={() => { useStore.setState({voice: !voice}); voiceChanged(); }}>
         <Icon name="sound" /><span>Voice</span>
       </button>
-      <button className="tbtn" title="New topic" onClick={restart}><Icon name="plus" />New topic</button>
+      <button className="tbtn" title={shared ? "Leave the shared wonderflow and start your own" : "New topic"} onClick={restart}><Icon name="plus" />New topic</button>
     </div>
   );
 }

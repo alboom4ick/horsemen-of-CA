@@ -1,14 +1,20 @@
 // Typed client for the Python API (deepzoom.py). Every call is a JSON POST; errors carry the server's message.
 import type {
-  Action, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
+  Action, PublishedFlow, PublishRequest, PublishResponse, Depth, Direction, DrawResponse, ExperimentOption, ExplainerSkeleton, ExplainerSpec, LevelResponse, SimSpec, Verify,
   WhatIfResponse,
 } from "./types";
 import type {Educator} from "./educator";
 
+/** An error answer from the server: its message plus the HTTP status (400 bad input, 403 not yours, 413 too big, 429 slow down). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   const d = await r.json().catch(() => ({error: r.statusText}));
-  if (!r.ok) throw new Error((d && d.error) || "HTTP " + r.status);
+  if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
   return d as T;
 }
 
@@ -35,6 +41,16 @@ export const api = {
     if (r.status === 404) return null;
     if (!r.ok) throw new Error("HTTP " + r.status);
     return (await r.json()) as Educator;
+  },
+  publish: (b: PublishRequest) => post<PublishResponse>("/api/flows/publish", b),
+  unpublish: (id: string, publisher_key: string) => post<{ok: boolean}>("/api/flows/unpublish", {id, publisher_key}),
+  /** A published wonderflow; null when it doesn't exist (or was unpublished). */
+  flow: async (id: string): Promise<PublishedFlow | null> => {
+    const r = await fetch("/api/flows/" + encodeURIComponent(id));
+    if (r.status === 404) return null;
+    const d = await r.json().catch(() => ({error: r.statusText}));
+    if (!r.ok) throw new ApiError((d && d.error) || "HTTP " + r.status, r.status);
+    return d as PublishedFlow;
   },
   /** Gradium speech recognition: a WAV of one spoken question -> text. `words` are boosted (the picture's labels). */
   stt: async (audio: Blob, words: string[]) => {

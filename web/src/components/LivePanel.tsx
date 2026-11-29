@@ -63,6 +63,7 @@ const SPEEDS: [string, number][] = [["slow", 0.25], ["1×", 1], ["fast", 2]];
     Fast-changing numbers are written by live/engine.ts into the elements registered here. */
 export function LivePanel() {
   const live = useStore(s => s.live);
+  const shared = useStore(s => !!s.shared);   // shared view: the model runs locally; what-if and rebuild need Gemini
   const ui = live.ui;
   if (!live.on || !ui) return <div id="live" hidden />;
   return (
@@ -99,12 +100,12 @@ export function LivePanel() {
             <span>{ui.challenge.goal}</span>
           </div>
         )}
-        {ui.whatIf.length > 0 && <div className="lv-cap">Ask what if…</div>}
-        <div className="targets">
+        {!shared && ui.whatIf.length > 0 && <div className="lv-cap">Ask what if…</div>}
+        {!shared && <div className="targets">
           {ui.whatIf.map(w => <button key={w} onClick={() => { msgUser(w); whatIf(w); }}>{w}</button>)}
-        </div>
+        </div>}
         <div className="lv-foot">
-          <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ {REBUILD_LABEL}</button>
+          {!shared && <button className="mini" title="Ask Gemini to propose the explainer again" onClick={() => bringToLife(true)}>↻ {REBUILD_LABEL}</button>}
           <button className="mini" title="Sliders back to the original values" onClick={resetAll}>Reset all</button>
         </div>
       </div>

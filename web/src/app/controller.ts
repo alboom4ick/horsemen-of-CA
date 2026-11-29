@@ -5,7 +5,7 @@ import {api} from "../lib/api";
 import type {Action, Direction, LevelNode} from "../lib/types";
 import {sameLabel, toPng} from "../lib/util";
 import {
-  addMsg, addNode, chain, isAncestor, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode,
+  addMsg, addNode, blockedReadOnly, chain, isAncestor, msgErr, msgNote, msgTyping, msgUser, nextId, node, patchNode, removeMsg, removeNode,
   replaceMsg, setChild, status, titles, toast, useStore,
 } from "../store/store";
 import {narrate, prepareVoice, stopSpeak} from "../engine/narrator";
@@ -40,6 +40,7 @@ export async function go(action: Action, rect?: DOMRect | null) {
   if (action.type === "part" && parent?.childId && node(parent.childId) && sameLabel(action.value, parent.childLabel)) {
     const back = parent.childId; holdZoom(rect); setTimeout(() => navigate(back), 700); return;
   }
+  if (blockedReadOnly()) return;           // shared view: only the levels that were published
   set({busy: true}); stopSpeak();
   if (parent) holdZoom(rect);
   // the node appears in the journey map at once and is tracked: planning -> drawing -> done
@@ -67,13 +68,17 @@ export async function go(action: Action, rect?: DOMRect | null) {
   } finally { set({busy: false}); status(null); }
 }
 
-export function clickPart(label: string, rect?: DOMRect | null) { msgUser("🔍 " + label); go({type: "part", value: label}, rect); }
+export function clickPart(label: string, rect?: DOMRect | null) {
+  if (!get().shared) msgUser("🔍 " + label);
+  go({type: "part", value: label}, rect);
+}
 
 /** "zoom in": every level has exactly 3 fixed directions, made once together with the level. */
 export async function askOptions() {
   const n = node(get().cur);
   if (!n) return toast("Pick a topic first");
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   let dirs = n.directions;
   if (!dirs?.length) {   // older answer without directions: ask once, then keep them
     const typing = msgTyping();
@@ -86,7 +91,8 @@ export async function askOptions() {
 export function optionValue(o: Direction) { return o.title + (o.teaser ? " — " + o.teaser : ""); }
 export function pickOption(nodeId: string, o: Direction) {
   if (get().cur !== nodeId) return toast("These directions belong to " + (node(nodeId)?.title ?? "another level"));
-  msgUser("→ " + o.title); go({type: "option", value: optionValue(o)});
+  if (!get().shared) msgUser("→ " + o.title);
+  go({type: "option", value: optionValue(o)});
 }
 
 /* ---------- Gemini fact-checks every picture ---------- */
@@ -139,6 +145,7 @@ export function zoomOut() {
 }
 async function askWider(id: string) {
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   let n = node(id)!;
   if (!n.wider?.length) {
     const typing = msgTyping();
@@ -153,10 +160,12 @@ async function askWider(id: string) {
 export function pickWider(rootId: string, o: Direction) {
   const root = node(rootId); if (!root) return;
   if (get().cur !== rootId || root.parent) { if (root.parent) navigate(root.parent); else toast("These belong to " + root.title); return; }
+  if (blockedReadOnly()) return;
   msgUser("↖ " + o.title); goWider(rootId, optionValue(o));
 }
 async function goWider(rootId: string, value: string) {
   if (get().busy) return toast("Still drawing the last picture…");
+  if (blockedReadOnly()) return;
   set({busy: true}); stopSpeak(); holdZoomOut();
   const root = node(rootId)!;
   // the bigger picture becomes the new root of the journey; the old root hangs under it
@@ -189,6 +198,7 @@ async function goWider(rootId: string, value: string) {
 export async function startTopic(topic: string) {
   topic = topic.trim(); if (!topic) return;
   if (get().busy) return toast("Still drawing…");
+  if (blockedReadOnly()) return;
   stopLive();
   await beginSession();
   set({topic, nodes: {}, order: [], cur: null, messages: [], historyOpen: false});
@@ -199,6 +209,7 @@ export async function startTopic(topic: string) {
 /** Everything typed or spoken in the chat goes through here. */
 export function send(text: string) {
   text = text.trim(); if (!text) return;
+  if (blockedReadOnly()) return;
   const ex = text.match(/^\s*(?:experiment|simulate|simulation|lab)\s*[:\-—]?\s+(.{3,})$/i);
   if (ex && !/^(it|this)\b/i.test(ex[1])) { msgUser(text); return void goExperiment(ex[1]); }
   if (/^\s*(experiments?|suggest (an )?experiments?|lab)\s*[.!?]?\s*$/i.test(text)) { msgUser(text); return void askExperiments(); }
@@ -212,10 +223,11 @@ export function send(text: string) {
 
 /** "New topic": the current chat is kept in the history, the start screen comes back. */
 export async function restart() {
+  if (get().shared) { location.assign("/"); return; }   // leave the shared view (a fresh load keeps the history)
   if (get().busy) return toast("Still drawing…");
   await flushSave();
   stopLive(); stopSpeak(); clearLayers();
-  set({sessionId: null, topic: null, cur: null, nodes: {}, order: [], messages: [], started: false, historyOpen: false});
+  set({sessionId: null, topic: null, cur: null, nodes: {}, order: [], messages: [], started: false, historyOpen: false, forkedFrom: null});
   welcome();
 }
 export function welcome() { msgNote("Pick a topic to start. I’ll draw it, tell its story, and you decide where to zoom next."); }

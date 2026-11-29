@@ -40,6 +40,11 @@ export const db = {
     t.objectStore("sessions").put(data); t.objectStore("meta").put(meta);
     return done(t);
   },
+  async putMeta(meta: SessionMeta): Promise<void> {
+    const t = (await open()).transaction("meta", "readwrite");
+    t.objectStore("meta").put(meta);
+    return done(t);
+  },
   async remove(id: string): Promise<void> {
     const t = (await open()).transaction(["sessions", "meta"], "readwrite");
     t.objectStore("sessions").delete(id); t.objectStore("meta").delete(id);

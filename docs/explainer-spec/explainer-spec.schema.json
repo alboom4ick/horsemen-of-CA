@@ -4,272 +4,890 @@
   "title": "ExplainerSpec",
   "description": "One structure for every Deep Zoom explainer animation (physics, chemistry, biology, earth science). Draft v1. Cross-reference rules (every id used must be declared, reactions balance, expressions use only declared ids) are enforced by the validator, not by this schema; see docs/superpowers/specs/2026-11-29-explainer-spec-design.md.",
   "type": "object",
-  "required": ["spec_version", "meta", "scope", "objects", "quantities", "processes"],
+  "required": [
+    "spec_version",
+    "meta",
+    "scope",
+    "objects",
+    "quantities",
+    "processes"
+  ],
   "additionalProperties": false,
   "properties": {
-    "spec_version": {"const": "1.0"},
+    "spec_version": {
+      "const": "1.0"
+    },
     "meta": {
       "type": "object",
-      "required": ["topic", "title", "domain", "level"],
+      "required": [
+        "topic",
+        "title",
+        "domain",
+        "level",
+        "depth"
+      ],
       "additionalProperties": false,
       "properties": {
-        "topic": {"type": "string", "maxLength": 120},
-        "title": {"type": "string", "maxLength": 60},
-        "domain": {"enum": ["physics", "chemistry", "biology", "earth", "math"]},
-        "level": {"enum": ["school", "university"]},
-        "language": {"type": "string", "default": "en"}
+        "topic": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "domain": {
+          "enum": [
+            "physics",
+            "chemistry",
+            "biology",
+            "earth",
+            "math"
+          ]
+        },
+        "level": {
+          "enum": [
+            "school",
+            "university"
+          ]
+        },
+        "language": {
+          "type": "string",
+          "default": "en"
+        },
+        "depth": {
+          "enum": [
+            "basic",
+            "moderate",
+            "deep"
+          ],
+          "description": "How much the learner wants: basic / moderate / deep research. Sets the size limits (see design doc, Depth levels)."
+        }
       }
     },
-    "learning_goals": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 160}},
+    "learning_goals": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      }
+    },
     "scope": {
       "description": "What the explainer shows and, just as important, what it deliberately leaves out (PhET model.md pattern). Anything in excludes may not appear anywhere in the spec.",
       "type": "object",
-      "required": ["includes", "excludes", "simplifications"],
+      "required": [
+        "includes",
+        "excludes",
+        "simplifications"
+      ],
       "additionalProperties": false,
       "properties": {
-        "includes": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
-        "excludes": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
-        "simplifications": {"type": "array", "items": {"type": "string"}, "maxItems": 8}
+        "includes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8
+        },
+        "excludes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 12
+        },
+        "simplifications": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8
+        }
       }
     },
     "objects": {
-      "type": "array", "minItems": 1, "maxItems": 12,
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
       "items": {
         "type": "object",
-        "required": ["id", "label", "kind"],
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/$defs/id"},
-          "label": {"type": "string", "maxLength": 40},
-          "kind": {"enum": ["body", "particle", "molecule", "compartment", "membrane", "organelle", "organism", "field", "wave", "path", "instrument", "source"]},
-          "inside": {"$ref": "#/$defs/id", "description": "Containing compartment/organelle, e.g. matrix inside mitochondrion."},
-          "part": {"type": "string", "description": "Key of the SVG part that draws this object (from PARTS)."},
-          "formula": {"type": "string", "description": "Chemical formula for molecules, used for atom balance checks."}
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "kind": {
+            "enum": [
+              "body",
+              "particle",
+              "molecule",
+              "compartment",
+              "membrane",
+              "organelle",
+              "organism",
+              "field",
+              "wave",
+              "path",
+              "instrument",
+              "source"
+            ]
+          },
+          "inside": {
+            "$ref": "#/$defs/id",
+            "description": "Containing compartment/organelle, e.g. matrix inside mitochondrion."
+          },
+          "part": {
+            "type": "string",
+            "description": "Key of the SVG part that draws this object (from PARTS)."
+          },
+          "formula": {
+            "type": "string",
+            "description": "Chemical formula for molecules, used for atom balance checks."
+          }
         }
       }
     },
     "quantities": {
-      "type": "array", "minItems": 1, "maxItems": 16,
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
       "items": {
         "type": "object",
-        "required": ["id", "label", "unit", "role"],
+        "required": [
+          "id",
+          "label",
+          "unit",
+          "role"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/$defs/id"},
-          "label": {"type": "string", "maxLength": 40},
-          "unit": {"type": "string", "description": "SI or a count unit ('molecules', 'bunnies'); '1' for dimensionless."},
-          "role": {"enum": ["state", "param", "derived", "count", "enum", "bool"]},
-          "of": {"$ref": "#/$defs/id", "description": "Object this quantity belongs to."},
-          "init": {"type": ["number", "boolean", "string"], "description": "Start value (state, count, enum, bool)."},
-          "value": {"type": ["number", "boolean", "string"], "description": "Default value (param)."},
-          "min": {"type": "number"},
-          "max": {"type": "number"},
-          "values": {"type": "array", "items": {"type": "string"}, "description": "Allowed values (enum)."},
-          "expr": {"$ref": "#/$defs/expr", "description": "Formula (derived only)."}
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "unit": {
+            "type": "string",
+            "description": "SI or a count unit ('molecules', 'bunnies'); '1' for dimensionless."
+          },
+          "role": {
+            "enum": [
+              "state",
+              "param",
+              "derived",
+              "count",
+              "enum",
+              "bool"
+            ]
+          },
+          "of": {
+            "$ref": "#/$defs/id",
+            "description": "Object this quantity belongs to."
+          },
+          "init": {
+            "type": [
+              "number",
+              "boolean",
+              "string"
+            ],
+            "description": "Start value (state, count, enum, bool)."
+          },
+          "value": {
+            "type": [
+              "number",
+              "boolean",
+              "string"
+            ],
+            "description": "Default value (param)."
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed values (enum)."
+          },
+          "expr": {
+            "$ref": "#/$defs/expr",
+            "description": "Formula (derived only)."
+          },
+          "in": {
+            "$ref": "#/$defs/id",
+            "description": "Compartment this count lives in (used by transport)."
+          }
         }
       }
     },
     "processes": {
-      "type": "array", "minItems": 1, "maxItems": 6,
-      "items": {"oneOf": [
-        {"$ref": "#/$defs/dynamics"}, {"$ref": "#/$defs/reaction"}, {"$ref": "#/$defs/transport"},
-        {"$ref": "#/$defs/transition"}, {"$ref": "#/$defs/agents"}, {"$ref": "#/$defs/law"},
-        {"$ref": "#/$defs/event"}, {"$ref": "#/$defs/sequence"}
-      ]}
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/dynamics"
+          },
+          {
+            "$ref": "#/$defs/reaction"
+          },
+          {
+            "$ref": "#/$defs/transport"
+          },
+          {
+            "$ref": "#/$defs/transition"
+          },
+          {
+            "$ref": "#/$defs/agents"
+          },
+          {
+            "$ref": "#/$defs/law"
+          },
+          {
+            "$ref": "#/$defs/event"
+          },
+          {
+            "$ref": "#/$defs/sequence"
+          }
+        ]
+      }
     },
     "controls": {
-      "type": "array", "maxItems": 5,
+      "type": "array",
+      "maxItems": 5,
       "items": {
-        "type": "object", "required": ["quantity", "widget"], "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "quantity",
+          "widget"
+        ],
+        "additionalProperties": false,
         "properties": {
-          "quantity": {"$ref": "#/$defs/id"},
-          "widget": {"enum": ["slider", "toggle", "select", "drag", "button"]},
-          "label": {"type": "string", "maxLength": 40}
+          "quantity": {
+            "$ref": "#/$defs/id"
+          },
+          "widget": {
+            "enum": [
+              "slider",
+              "toggle",
+              "select",
+              "drag",
+              "button"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40
+          }
         }
       }
     },
     "presets": {
-      "type": "array", "maxItems": 6,
+      "type": "array",
+      "maxItems": 6,
       "items": {
-        "type": "object", "required": ["id", "label", "set"], "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "set"
+        ],
+        "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/$defs/id"},
-          "label": {"type": "string", "maxLength": 40},
-          "set": {"type": "object", "additionalProperties": {"type": ["number", "boolean", "string"]}}
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "boolean",
+                "string"
+              ]
+            }
+          }
         }
       }
     },
     "clock": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "unit": {"enum": ["s", "ms", "min", "h", "day", "year", "generation"]},
-        "time_scale": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated time units per real second."}
+        "unit": {
+          "enum": [
+            "s",
+            "ms",
+            "min",
+            "h",
+            "day",
+            "year",
+            "generation"
+          ]
+        },
+        "time_scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Simulated time units per real second."
+        }
       }
     },
     "views": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "bindings": {"type": "array", "description": "Same grammar as SimSpec bindings in deepzoom.py (part, attr, expr, origin, increase_moves).", "items": {"type": "object"}},
-        "attach": {"type": "array", "description": "Same grammar as SimSpec attach.", "items": {"type": "object"}},
-        "particles": {"type": "array", "items": {
-          "type": "object", "required": ["of", "count_from"], "additionalProperties": false,
-          "properties": {
-            "of": {"$ref": "#/$defs/id", "description": "A particle/molecule object."},
-            "count_from": {"$ref": "#/$defs/id", "description": "Quantity whose value sets how many are drawn."},
-            "in": {"$ref": "#/$defs/id", "description": "Compartment they move in."},
-            "motion": {"enum": ["random_walk", "drift", "still"]},
-            "max_drawn": {"type": "integer", "minimum": 1, "maximum": 200}
-          }}},
-        "flows": {"type": "array", "items": {"type": "object"}},
-        "vectors": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
-        "trails": {"type": "array", "items": {"type": "object"}},
-        "plots": {"type": "array", "maxItems": 2, "items": {
-          "type": "object", "required": ["title"], "additionalProperties": false,
-          "properties": {
-            "title": {"type": "string"},
-            "series": {"type": "array", "items": {"$ref": "#/$defs/id"}},
-            "x": {"$ref": "#/$defs/id"}, "y": {"$ref": "#/$defs/id"}
-          }}},
-        "readouts": {"type": "array", "maxItems": 6, "items": {"$ref": "#/$defs/id"}}
+        "bindings": {
+          "type": "array",
+          "description": "Same grammar as SimSpec bindings in deepzoom.py (part, attr, expr, origin, increase_moves).",
+          "items": {
+            "type": "object"
+          }
+        },
+        "attach": {
+          "type": "array",
+          "description": "Same grammar as SimSpec attach.",
+          "items": {
+            "type": "object"
+          }
+        },
+        "particles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "of",
+              "count_from"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "of": {
+                "$ref": "#/$defs/id",
+                "description": "A particle/molecule object."
+              },
+              "count_from": {
+                "$ref": "#/$defs/id",
+                "description": "Quantity whose value sets how many are drawn."
+              },
+              "in": {
+                "$ref": "#/$defs/id",
+                "description": "Compartment they move in."
+              },
+              "motion": {
+                "enum": [
+                  "random_walk",
+                  "drift",
+                  "still"
+                ]
+              },
+              "max_drawn": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              }
+            }
+          }
+        },
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "vectors": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object"
+          }
+        },
+        "trails": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "plots": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "x": {
+                "$ref": "#/$defs/id"
+              },
+              "y": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        },
+        "readouts": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        }
       }
     },
     "narration": {
       "type": "array",
       "items": {
-        "type": "object", "required": ["at", "say"], "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "at",
+          "say"
+        ],
+        "additionalProperties": false,
         "properties": {
-          "at": {"type": "string", "description": "'start' or a process/event/sequence-step id."},
-          "say": {"type": "string", "maxLength": 300}
+          "at": {
+            "type": "string",
+            "description": "'start' or a process/event/sequence-step id."
+          },
+          "say": {
+            "type": "string",
+            "maxLength": 300
+          }
         }
       }
     },
     "challenge": {
-      "type": "object", "required": ["goal", "check"], "additionalProperties": false,
-      "properties": {"goal": {"type": "string"}, "check": {"$ref": "#/$defs/expr"}}
+      "type": "object",
+      "required": [
+        "goal",
+        "check"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "check": {
+          "$ref": "#/$defs/expr"
+        }
+      }
     },
-    "what_if": {"type": "array", "maxItems": 3, "items": {"type": "string", "maxLength": 80}}
+    "what_if": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      }
+    }
   },
   "$defs": {
-    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
-    "expr": {"type": "string", "maxLength": 300, "description": "Expression over declared ids and whitelisted functions (EXPR_HELP in deepzoom.py)."},
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,19}$"
+    },
+    "expr": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "Expression over declared ids and whitelisted functions (EXPR_HELP in deepzoom.py)."
+    },
     "species_term": {
-      "type": "object", "required": ["species", "n"], "additionalProperties": false,
-      "properties": {"species": {"$ref": "#/$defs/id"}, "n": {"type": "number", "exclusiveMinimum": 0}}
+      "type": "object",
+      "required": [
+        "species",
+        "n"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "species": {
+          "$ref": "#/$defs/id"
+        },
+        "n": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
     },
     "base": {
       "type": "object",
-      "required": ["id", "label", "type"],
-      "properties": {"id": {"$ref": "#/$defs/id"}, "label": {"type": "string", "maxLength": 60}}
+      "required": [
+        "id",
+        "label",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        }
+      }
     },
     "dynamics": {
       "description": "Continuous change: one time-derivative expression per state quantity (ODE). Pendulums, springs, orbits, Hodgkin-Huxley, energy balance.",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "dynamics"},
-        "equations": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/expr"}}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "dynamics"
+        },
+        "equations": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/expr"
+          }
+        }
       },
-      "required": ["equations"], "additionalProperties": false
+      "required": [
+        "equations"
+      ],
+      "additionalProperties": false
     },
     "reaction": {
       "description": "Chemical/biochemical conversion. The compiler derives the rate equations from the coefficients; the LLM never writes them.",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "reaction"},
-        "where": {"$ref": "#/$defs/id"},
-        "reactants": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/species_term"}},
-        "products": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/species_term"}},
-        "energy": {"type": "string", "description": "Energy input/output in words, e.g. 'light' or 'releases energy stored as ATP'."},
-        "rate": {"$ref": "#/$defs/expr", "description": "Reaction events per clock unit; may use declared quantities."},
-        "balance_check": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][a-z]?$"}, "description": "Elements the validator must find balanced (from object formulas)."}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "reaction"
+        },
+        "where": {
+          "$ref": "#/$defs/id"
+        },
+        "reactants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/species_term"
+          }
+        },
+        "products": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/species_term"
+          }
+        },
+        "energy": {
+          "type": "string",
+          "description": "Energy input/output in words, e.g. 'light' or 'releases energy stored as ATP'."
+        },
+        "rate": {
+          "$ref": "#/$defs/expr",
+          "description": "Reaction events per clock unit; may use declared quantities."
+        },
+        "balance_check": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][a-z]?$"
+          },
+          "description": "Elements the validator must find balanced (from object formulas)."
+        }
       },
-      "required": ["reactants", "products"], "additionalProperties": false
+      "required": [
+        "reactants",
+        "products"
+      ],
+      "additionalProperties": false
     },
     "transport": {
       "description": "Movement of a species between compartments, optionally through a channel or pump.",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "transport"},
-        "species": {"$ref": "#/$defs/id"},
-        "from": {"$ref": "#/$defs/id"},
-        "to": {"$ref": "#/$defs/id"},
-        "via": {"$ref": "#/$defs/id"},
-        "mode": {"enum": ["passive", "facilitated", "active"]},
-        "rate": {"$ref": "#/$defs/expr"}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "transport"
+        },
+        "species": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "via": {
+          "$ref": "#/$defs/id"
+        },
+        "mode": {
+          "enum": [
+            "passive",
+            "facilitated",
+            "active"
+          ]
+        },
+        "rate": {
+          "$ref": "#/$defs/expr"
+        }
       },
-      "required": ["species", "from", "to", "mode"], "additionalProperties": false
+      "required": [
+        "species",
+        "from",
+        "to",
+        "mode"
+      ],
+      "additionalProperties": false
     },
     "transition": {
       "description": "State machine for one object (channel open/closed, polymerase attached/transcribing).",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "transition"},
-        "of": {"$ref": "#/$defs/id"},
-        "states": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/id"}},
-        "initial": {"$ref": "#/$defs/id"},
-        "transitions": {"type": "array", "minItems": 1, "items": {
-          "type": "object", "required": ["from", "to"], "additionalProperties": false,
-          "properties": {
-            "from": {"$ref": "#/$defs/id"}, "to": {"$ref": "#/$defs/id"},
-            "when": {"$ref": "#/$defs/expr"}, "after": {"type": "number", "minimum": 0}
-          }}}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "transition"
+        },
+        "of": {
+          "$ref": "#/$defs/id"
+        },
+        "states": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "initial": {
+          "$ref": "#/$defs/id"
+        },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/id"
+              },
+              "to": {
+                "$ref": "#/$defs/id"
+              },
+              "when": {
+                "$ref": "#/$defs/expr"
+              },
+              "after": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
       },
-      "required": ["of", "states", "initial", "transitions"], "additionalProperties": false
+      "required": [
+        "of",
+        "states",
+        "initial",
+        "transitions"
+      ],
+      "additionalProperties": false
     },
     "agents": {
       "description": "Population of individuals with per-clock-unit rules (birth, death, selection, mutation).",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "agents"},
-        "of": {"$ref": "#/$defs/id"},
-        "count": {"$ref": "#/$defs/id"},
-        "rules": {"type": "array", "minItems": 1, "items": {
-          "type": "object", "required": ["kind", "rate"], "additionalProperties": false,
-          "properties": {
-            "kind": {"enum": ["birth", "death", "selection", "mutation", "migration"]},
-            "rate": {"$ref": "#/$defs/expr"},
-            "when": {"$ref": "#/$defs/expr"}
-          }}}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "agents"
+        },
+        "of": {
+          "$ref": "#/$defs/id"
+        },
+        "count": {
+          "$ref": "#/$defs/id"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "rate"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "birth",
+                  "death",
+                  "selection",
+                  "mutation",
+                  "migration"
+                ]
+              },
+              "rate": {
+                "$ref": "#/$defs/expr"
+              },
+              "when": {
+                "$ref": "#/$defs/expr"
+              }
+            }
+          }
+        }
       },
-      "required": ["of", "count", "rules"], "additionalProperties": false
+      "required": [
+        "of",
+        "count",
+        "rules"
+      ],
+      "additionalProperties": false
     },
     "law": {
       "description": "A relation evaluated directly, no time evolution (Snell's law, Beer's law, pH).",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "law"},
-        "name": {"type": "string"},
-        "sets": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/expr"}}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "law"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sets": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/expr"
+          }
+        }
       },
-      "required": ["sets"], "additionalProperties": false
+      "required": [
+        "sets"
+      ],
+      "additionalProperties": false
     },
     "event": {
       "description": "Instant change when a condition turns true (bounce, oxygen runs out).",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "event"},
-        "when": {"$ref": "#/$defs/expr"},
-        "set": {"type": "object", "additionalProperties": {"$ref": "#/$defs/expr"}},
-        "say": {"type": "string", "maxLength": 200}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "event"
+        },
+        "when": {
+          "$ref": "#/$defs/expr"
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/expr"
+          }
+        },
+        "say": {
+          "type": "string",
+          "maxLength": 200
+        }
       },
-      "required": ["when"], "additionalProperties": false
+      "required": [
+        "when"
+      ],
+      "additionalProperties": false
     },
     "sequence": {
       "description": "Ordered stages that run one after another (glycolysis -> Krebs cycle -> electron transport chain).",
-      "allOf": [{"$ref": "#/$defs/base"}],
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ],
       "properties": {
-        "id": true, "label": true,
-        "type": {"const": "sequence"},
-        "steps": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/id"}},
-        "advance": {"enum": ["auto", "click"], "default": "click"}
+        "id": true,
+        "label": true,
+        "type": {
+          "const": "sequence"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "advance": {
+          "enum": [
+            "auto",
+            "click"
+          ],
+          "default": "click"
+        }
       },
-      "required": ["steps"], "additionalProperties": false
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -1,0 +1,195 @@
+{
+  "spec_version": "1.0",
+  "meta": {
+    "topic": "How the body gets energy from glucose",
+    "title": "Burning glucose without fire",
+    "domain": "biology",
+    "level": "school",
+    "depth": "basic",
+    "language": "en"
+  },
+  "learning_goals": [
+    "Cells turn glucose and oxygen into carbon dioxide, water and usable energy (ATP)"
+  ],
+  "scope": {
+    "includes": [
+      "the overall reaction",
+      "the role of oxygen"
+    ],
+    "excludes": [
+      "glycolysis",
+      "Krebs cycle",
+      "electron transport chain",
+      "mitochondria details"
+    ],
+    "simplifications": [
+      "All stages are shown as one reaction",
+      "About 30 ATP per glucose (modern estimate)"
+    ]
+  },
+  "objects": [
+    {
+      "id": "cell",
+      "label": "Cell",
+      "kind": "compartment"
+    },
+    {
+      "id": "glucose",
+      "label": "Glucose",
+      "kind": "molecule",
+      "formula": "C6H12O6"
+    },
+    {
+      "id": "o2",
+      "label": "Oxygen",
+      "kind": "molecule",
+      "formula": "O2"
+    },
+    {
+      "id": "co2",
+      "label": "Carbon dioxide",
+      "kind": "molecule",
+      "formula": "CO2"
+    },
+    {
+      "id": "h2o",
+      "label": "Water",
+      "kind": "molecule",
+      "formula": "H2O"
+    },
+    {
+      "id": "atp",
+      "label": "ATP (energy)",
+      "kind": "molecule"
+    }
+  ],
+  "quantities": [
+    {
+      "id": "n_glucose",
+      "label": "Glucose",
+      "unit": "molecules",
+      "role": "count",
+      "of": "glucose",
+      "init": 1
+    },
+    {
+      "id": "n_o2",
+      "label": "Oxygen",
+      "unit": "molecules",
+      "role": "count",
+      "of": "o2",
+      "init": 6
+    },
+    {
+      "id": "n_co2",
+      "label": "Carbon dioxide",
+      "unit": "molecules",
+      "role": "count",
+      "of": "co2",
+      "init": 0
+    },
+    {
+      "id": "n_h2o",
+      "label": "Water",
+      "unit": "molecules",
+      "role": "count",
+      "of": "h2o",
+      "init": 0
+    },
+    {
+      "id": "n_atp",
+      "label": "ATP made",
+      "unit": "molecules",
+      "role": "count",
+      "of": "atp",
+      "init": 0
+    },
+    {
+      "id": "oxygen_on",
+      "label": "Oxygen available",
+      "unit": "1",
+      "role": "bool",
+      "value": true
+    }
+  ],
+  "processes": [
+    {
+      "id": "respire",
+      "label": "Cellular respiration",
+      "type": "reaction",
+      "where": "cell",
+      "reactants": [
+        {
+          "species": "glucose",
+          "n": 1
+        },
+        {
+          "species": "o2",
+          "n": 6
+        }
+      ],
+      "products": [
+        {
+          "species": "co2",
+          "n": 6
+        },
+        {
+          "species": "h2o",
+          "n": 6
+        },
+        {
+          "species": "atp",
+          "n": 30
+        }
+      ],
+      "energy": "the energy in glucose is stored as ATP",
+      "rate": "oxygen_on ? 0.5 : 0",
+      "balance_check": [
+        "C",
+        "H",
+        "O"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "quantity": "oxygen_on",
+      "widget": "toggle",
+      "label": "Oxygen"
+    }
+  ],
+  "clock": {
+    "unit": "s",
+    "time_scale": 1
+  },
+  "views": {
+    "particles": [
+      {
+        "of": "atp",
+        "count_from": "n_atp",
+        "in": "cell",
+        "motion": "random_walk",
+        "max_drawn": 30
+      }
+    ],
+    "readouts": [
+      "n_atp",
+      "n_co2"
+    ]
+  },
+  "narration": [
+    {
+      "at": "start",
+      "say": "Your cells burn glucose without a flame. Oxygen helps turn it into carbon dioxide, water and energy."
+    }
+  ],
+  "challenge": {
+    "goal": "Make all 30 ATP from one glucose",
+    "check": "n_atp > 29.5"
+  },
+  "what_if": [
+    "What if there is no oxygen?",
+    "Where does the CO2 go?",
+    "Why do we breathe faster when running?"
+  ]
+}

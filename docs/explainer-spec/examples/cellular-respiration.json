@@ -5,7 +5,8 @@
     "title": "Cellular respiration",
     "domain": "biology",
     "level": "school",
-    "language": "en"
+    "language": "en",
+    "depth": "deep"
   },
   "learning_goals": [
     "Glucose is broken down step by step, not burned in one flash, so its energy is captured as ATP",

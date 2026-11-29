@@ -3,7 +3,7 @@
 Date: 2026-11-29 · Branch: `sims` · Status: design, approved for planning
 
 Files: `docs/explainer-spec/explainer-spec.schema.json` (draft JSON Schema),
-`docs/explainer-spec/examples/` (pendulum, cellular respiration, photosynthesis),
+`docs/explainer-spec/examples/` (pendulum, cellular respiration basic and deep, photosynthesis),
 `docs/explainer-spec/survey.md` (the 40 simulations this is based on).
 
 ## Why
@@ -78,8 +78,27 @@ views, narration, challenge, what_if`. Full definition in the schema file. Key d
   (drawn count follows a quantity) and `readouts`.
 - **Expressions** use exactly the existing `EXPR_HELP` grammar (declared ids, `t`, `pi`, whitelisted functions,
   `cond ? a : b`). No strings, no code.
-- **Size limits:** objects ≤ 12, quantities ≤ 16, processes ≤ 6, controls ≤ 5, presets ≤ 6, plots ≤ 2.
-  (Objects was 8 in the first draft; biology examples list every molecule species, so 12.)
+- **Size limits** depend on `meta.depth` (see Depth levels); the schema holds the deep maximum: objects ≤ 12,
+  quantities ≤ 16, processes ≤ 6, controls ≤ 5, presets ≤ 6, plots ≤ 2.
+
+## Depth levels (learner's choice)
+
+The learner picks how deep an explainer goes, so the visualization only carries what they asked for. It is set in
+`meta.depth`, chosen in the UI (default **moderate**), fixed in the approved skeleton, and enforced by the validator.
+Changing depth means proposing again.
+
+| Depth | Objects | Processes | Controls | Quantities | Presets | Plots | Readouts | Narration | Goals | Picture labels | Level narration |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| basic | ≤ 6 | ≤ 2 | ≤ 2 | ≤ 8 | ≤ 2 | 0 | ≤ 2 | ≤ 3 lines, ≤ 160 chars | 1 | 3–4 | 30–50 words |
+| moderate | ≤ 9 | ≤ 4 | ≤ 4 | ≤ 12 | ≤ 4 | ≤ 1 | ≤ 4 | ≤ 5 lines, ≤ 220 chars | 2 | 4–6 | 45–80 words |
+| deep | ≤ 12 | ≤ 6 | ≤ 5 | ≤ 16 | ≤ 6 | ≤ 2 | ≤ 6 | ≤ 8 lines, ≤ 300 chars | 3 | 5–8 | 70–110 words |
+
+The prompts also say what each depth means in content: **basic** = one overall idea, everyday words, no formulas on
+screen; **moderate** = the main stages/mechanism with key quantities; **deep** = stage-level detail, quantitative
+readouts, and the limits of the model named in `simplifications`. Examples: `cellular-respiration-basic.json` (one
+overall reaction), `photosynthesis.json` and `pendulum.json` (moderate), `cellular-respiration.json` (deep, three stages).
+Picture labels and level narration apply to the normal Deep Zoom levels (`/api/level`), so pictures stay as simple as
+the explainer.
 
 ## Generation flow (agree with the user, stay in context)
 
@@ -134,5 +153,6 @@ instead of 6 is caught as `C 6≠5, O 12≠10`.
 
 - PhET's public code is from before its 2026 sunset; we use it only as reference for structure, nothing is copied.
 - Objects limit raised from 8 to 12 after the biology examples needed 9.
+- Depth limits in the table above are my numbers; moderate is the default.
 - ATP yield written as ~30 (modern estimate) with the older 36–38 noted in `simplifications`.
 - Respiration water uses the textbook form C6H12O6 + 6 O2 + 6 H2O → 6 CO2 + 12 H2O so each stage balances on its own.

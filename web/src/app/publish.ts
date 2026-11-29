@@ -2,7 +2,7 @@
    A published wonderflow is the chat's SessionData, stored by the server (flows.py) under a 10-character id and
    opened by anyone at /w/<id>. The browser that published it keeps the publisher key (on the chat's SessionMeta) to
    update or unpublish it. A fork copies a shared wonderflow into a new local chat. No DOM or store access here. */
-import type {Depth, ForkRef, PublishedFlow, PublishRequest, Subject} from "../lib/types";
+import type {Depth, ForkRef, PublishedFlow, PublishRequest, PublishResponse, Subject} from "../lib/types";
 import {SUBJECTS} from "../lib/types";
 import type {Published, SessionData} from "./sessions";
 
@@ -62,6 +62,12 @@ export function publishPayload(o: {data: SessionData; title: string; subject: Su
   if (o.token) p.educator_token = o.token;
   if (o.forkedFrom) p.forked_from = {id: o.forkedFrom.id};
   return p;
+}
+
+/** True when the dialog promised the badge (`expected`) but the server stored the wonderflow without it, e.g. the
+ *  browser's educator token stopped working or the address was revoked. */
+export function badgeDropped(expected: boolean, r: PublishResponse): boolean {
+  return expected && !!r.author && !r.author.verified;
 }
 
 /** The "Forked from" label of a fork of `src`: the institution only when the source's author was verified. */

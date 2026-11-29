@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from "react";
-import {badLevelIds, cleanTitle, guessSubject, MAX_TITLE, publishPayload, shareLink} from "../app/publish";
+import {badgeDropped, badLevelIds, cleanTitle, guessSubject, MAX_TITLE, publishPayload, shareLink} from "../app/publish";
 import {flushSave, setPublished, snapshot} from "../app/sessions";
 import {api, ApiError} from "../lib/api";
 import {badgeText, readToken} from "../lib/educator";
 import {SUBJECTS, type Subject} from "../lib/types";
 import {toast, useStore} from "../store/store";
+import {loadEducator} from "./Educator";
 import {Icon} from "./Icon";
 
 const SUBJECT_LABEL: Record<Subject, string> = {biology: "Biology", chemistry: "Chemistry", physics: "Physics", earth: "Earth science", maths: "Maths", other: "Other"};
@@ -40,13 +41,14 @@ export function PublishDialog() {
   const forkedFrom = useStore(s => s.forkedFrom), educator = useStore(s => s.educator);
   const [title, setTitle] = useState(""), [subject, setSubject] = useState<Subject>("other");
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [lost, setLost] = useState(false);
+  const [noBadge, setNoBadge] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!open) return;
     const snap = snapshot();
     setTitle(cleanTitle(published?.title || topic || ""));
     setSubject(published?.subject ?? (snap ? guessSubject(snap.data) : "other"));
-    setErr(""); setLost(false);
+    setErr(""); setLost(false); setNoBadge(false);
     setTimeout(() => input.current?.focus(), 0);
   }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!open || !sessionId) return null;
@@ -54,7 +56,8 @@ export function PublishDialog() {
   const link = published ? shareLink(location.origin, published.url) : "";
 
   const publish = async (asNew = false) => {
-    setBusy(true); setErr(""); setLost(false);
+    setBusy(true); setErr(""); setLost(false); setNoBadge(false);
+    const expected = !forkedFrom && educator?.status === "verified";
     try {
       await flushSave();
       const snap = snapshot();
@@ -66,7 +69,11 @@ export function PublishDialog() {
       const key = prev?.key ?? r.publisher_key;
       if (!key) { setErr("The server didn’t return a publisher key."); return; }
       await setPublished(sessionId, {id: r.id, url: r.url, key, title: cleanTitle(title), subject}, snap.meta);
-      toast(prev ? "Updated — the link shows the new version" : "Published — anyone with the link can open it");
+      if (badgeDropped(expected, r)) {   // the server didn't accept this browser's educator token any more
+        setNoBadge(true);
+        void loadEducator();             // refresh the top-bar badge from the server
+        toast(prev ? "Updated — without the verified badge" : "Published — without the verified badge");
+      } else toast(prev ? "Updated — the link shows the new version" : "Published — anyone with the link can open it");
     } catch (e) {
       if (e instanceof ApiError && e.status === 403 && published && !asNew) { setLost(true); setErr("This browser can’t change the published copy any more (it may have been unpublished)."); }
       else setErr(explain(e));
@@ -117,6 +124,8 @@ export function PublishDialog() {
             <button type="submit" className="tbtn on" disabled={busy || !cleanTitle(title)}>{busy ? "Working…" : published ? "Update" : "Publish"}</button>
           </div>
         </form>
+        {noBadge && <p className="verr" role="alert">It was published without the ✔ Verified badge: this browser’s
+          educator verification is no longer valid. Verify again, then press Update to add the badge.</p>}
         {err && <p className="verr" role="alert">{err}</p>}
         {lost && <div className="vrow"><button className="tbtn" disabled={busy} onClick={() => publish(true)}>Publish as a new link</button></div>}
       </div>

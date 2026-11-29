@@ -18,6 +18,8 @@ import storage
 PIC = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><!--bob--><g data-part="bob"><circle r="2"/>' \
       '<text>Bob</text></g></svg>'
 PIC2 = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="3" height="3"/></svg>'
+FIXTURES = Path(__file__).parent / "fixtures"
+EXAMPLES = Path(__file__).resolve().parent.parent / "docs" / "explainer-spec" / "examples"
 EVIL = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><rect/></svg>'
 
 
@@ -72,7 +74,7 @@ class Publish(FlowsBase):
         self.assertEqual(g["flow"]["nodes"]["n2"]["svg"], flows.svgsafe.clean(PIC))
         self.assertEqual(g["flow"]["nodes"]["n1"]["svg"], flows.svgsafe.clean(PIC2))
         self.assertNotIn("svg", g["flow"]["nodes"]["n3"])
-        self.assertEqual(g["flow"]["nodes"]["n1"]["sim"], {"vars": [1, 2]})
+        self.assertNotIn("sim", g["flow"]["nodes"]["n1"])          # not a valid SimSpec: dropped (see below)
         self.assertEqual(g["flow"]["messages"], session()["messages"])
         self.assertEqual(g["meta"], {"title": "Pendulums", "subject": "physics", "depth": "basic", "levels": 3,
                                      "kind": "original"})
@@ -153,6 +155,45 @@ class Publish(FlowsBase):
         self.assertEqual(flows.get(p["id"])["author"], {"verified": False, "institution": None})
         bad = self.publish(educator_token="not-a-token")
         self.assertEqual(flows.get(bad["id"])["author"], {"verified": False, "institution": None})
+
+    def test_publish_answers_with_the_author_it_stored(self):
+        tok = self.educator()
+        r = self.publish(educator_token=tok)
+        self.assertEqual(r["author"], {"verified": True, "institution": "Humboldt Universität Berlin"})
+        u = self.publish(id=r["id"], publisher_key=r["publisher_key"], educator_token="stale-device-token")
+        self.assertEqual(u["author"], {"verified": False, "institution": None})   # the browser can warn about this
+        self.assertEqual(flows.get(r["id"])["author"], u["author"])
+
+    def test_two_devices_both_keep_the_badge(self):
+        first = self.educator()
+        second = self.educator()                                     # the same educator verifies a second browser
+        self.assertTrue(self.publish(educator_token=first)["author"]["verified"])
+        self.assertTrue(self.publish(educator_token=second)["author"]["verified"])
+
+    def test_published_sim_is_validated(self):
+        sim = json.loads((FIXTURES / "pendulum.simspec.json").read_text())
+        sim["flows"] = [{"along": "string", "speed": "60", "count": 1e9}]     # would hang every viewer's tab
+        f = session()
+        f["nodes"]["n1"]["sim"] = sim
+        f["nodes"]["n2"]["sim"] = {"vars": [1, 2]}                            # not a SimSpec at all
+        f["nodes"]["n3"]["sim"] = {**sim, "equations": {"theta": "__import__('os')"}}
+        g = flows.get(self.publish(f)["id"])["flow"]["nodes"]
+        self.assertEqual(g["n1"]["sim"]["flows"][0]["count"], 40)
+        self.assertEqual([b["part"] for b in g["n1"]["sim"]["bindings"]], ["string", "bob"])   # bindings survive
+        self.assertEqual(g["n1"]["sim"], deepzoom.validate_spec(sim, ["string", "bob"], strict=False, need_binding=False))
+        self.assertNotIn("sim", g["n2"])
+        self.assertNotIn("sim", g["n3"])
+
+    def test_published_explainer_is_validated(self):
+        good = json.loads((EXAMPLES / "pendulum.json").read_text())
+        f = session()
+        f["nodes"]["n1"]["explainer"] = good
+        f["nodes"]["n2"]["explainer"] = {"steps": []}
+        f["nodes"]["n3"]["explainer"] = None
+        g = flows.get(self.publish(f)["id"])["flow"]["nodes"]
+        self.assertEqual(g["n1"]["explainer"], good)
+        self.assertNotIn("explainer", g["n2"])
+        self.assertIsNone(g["n3"]["explainer"])
 
     def test_validation_400(self):
         for req in ({}, {"flow": [], "meta": {"title": "t", "subject": "physics"}},
@@ -381,6 +422,11 @@ class Server(FlowsBase):
                 self.req("/api/flows")
                 self.req("/api/flows", headers={"X-Forwarded-For": ""})
         self.assertEqual(seen, ["127.0.0.1", "9.9.9.9", "9.9.9.9", "9.9.9.9", "127.0.0.1", "127.0.0.1"])
+
+    def test_pictures_are_rate_limited(self):
+        with mock.patch.object(deepzoom, "rate_ok", return_value=False):
+            for path in ("/api/pictures/" + "0" * 64, "/api/flows", "/api/flows/abcdefghij"):
+                self.assertEqual(self.req(path)[0], 429, path)
 
     def test_publish_rate_limit_uses_client_ip(self):
         with mock.patch.dict(os.environ, {"TRUST_PROXY": "1"}):

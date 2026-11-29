@@ -12,6 +12,7 @@ import secrets
 import threading
 import time
 
+import explainer
 import storage
 import svgsafe
 
@@ -106,6 +107,43 @@ def _check_ids(flow, nodes, order):
         raise bad
 
 
+SIM_PART_FIELDS = (("bindings", "part"), ("bindings", "origin"), ("attach", "part"), ("attach", "to"),
+                   ("vectors", "at"), ("trails", "part"), ("flows", "along"), ("particles", "part"))
+
+
+def _sim_parts(sim):
+    """The part keys a SimSpec refers to, so validating it against them keeps its bindings."""
+    keys = set()
+    for field, key in SIM_PART_FIELDS:
+        for x in sim.get(field) if isinstance(sim.get(field), list) else ():
+            if isinstance(x, dict) and isinstance(x.get(key), str) and x[key]:
+                keys.add(x[key])
+    return sorted(keys)
+
+
+def _live(node):
+    """A shared view runs node.sim and node.explainer, so they pass the same checks as fresh model output
+    (deepzoom.validate_spec non-strict: sizes clamped, broken expressions dropped; explainer.validate_explainer);
+    one that fails is dropped from the published copy."""
+    import deepzoom   # lazy: deepzoom imports this module
+    sim = node.get("sim")
+    if isinstance(sim, dict):
+        try:
+            node["sim"] = deepzoom.validate_spec(sim, _sim_parts(sim), strict=False, need_binding=False)
+        except deepzoom.SPEC_ERRORS + (RecursionError,):
+            node.pop("sim")
+    elif sim is not None:
+        node.pop("sim", None)
+    spec = node.get("explainer")
+    if isinstance(spec, dict):
+        try:
+            node["explainer"] = explainer.validate_explainer(spec)
+        except (explainer.SpecError, RecursionError) + deepzoom.SPEC_ERRORS:
+            node.pop("explainer")
+    elif spec is not None:
+        node.pop("explainer", None)
+
+
 def _pictures(store, nodes, order):
     """Sanitizes every node picture; -> (stored nodes, {sha: bytes}, cover sha | None). Stores nothing."""
     out, pics, total = {}, {}, 0
@@ -113,6 +151,7 @@ def _pictures(store, nodes, order):
         if not isinstance(node, dict):
             raise FlowError(400, "Each level must be an object.")
         node = dict(node)
+        _live(node)
         if "sources" in node:   # keep only http(s) links (React escapes the rest of the URL); drop anything else
             src = node["sources"] if isinstance(node["sources"], list) else []
             node["sources"] = [x for x in src if isinstance(x, dict) and isinstance(x.get("url"), str)
@@ -153,7 +192,8 @@ def _pictures(store, nodes, order):
 
 def publish(req, client_ip):
     """{flow, meta: {title, subject}, id?, publisher_key?, educator_token?, forked_from?}
-    -> new: {id, url, publisher_key}; update (id + matching key): {id, url, updated: true}."""
+    -> new: {id, url, publisher_key, author}; update (id + matching key): {id, url, updated: true, author}.
+    `author` ({verified, institution}) is what the server stored, so the browser can tell when its badge didn't apply."""
     if not _publish_allowed(str(client_ip)):
         raise FlowError(429, "Too many publishes from here; try again in an hour.")
     flow, meta = req.get("flow"), req.get("meta")
@@ -214,11 +254,11 @@ def publish(req, client_ip):
             store.update_flow(old["id"], doc)
         except KeyError:                         # unpublished meanwhile
             raise FlowError(403, DENIED)
-        return {"id": old["id"], "url": f"/w/{old['id']}", "updated": True}
+        return {"id": old["id"], "url": f"/w/{old['id']}", "updated": True, "author": dict(author)}
     key = secrets.token_urlsafe(32)
     doc["publisher_key_hash"] = _key_hash(key)
     new_id = store.create_flow(doc)
-    return {"id": new_id, "url": f"/w/{new_id}", "publisher_key": key}
+    return {"id": new_id, "url": f"/w/{new_id}", "publisher_key": key, "author": dict(author)}
 
 
 def get(fid):

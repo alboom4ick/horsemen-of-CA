@@ -4,7 +4,7 @@ Published pictures come from a browser and the viewer puts them into the page wi
 can run code or fetch something is removed: `clean(svg) -> str` keeps an allow-list of SVG drawing elements and
 drops the rest (with their content), keeps only allow-listed attributes (plus data-*/aria-*), drops
 external/`javascript:` links and CSS that loads or evaluates anything (url(), image-set(), src(), @import, quoted
-URLs), writes <title>/<desc> as text only (they are HTML integration points), and refuses DOCTYPE/ENTITY
+URLs; CSS escapes, comments, `@` and `<` in any attribute but data-*/aria-*), writes <title>/<desc> as text only (they are HTML integration points), and refuses DOCTYPE/ENTITY
 declarations before parsing. Ids, classes, data-*,
 aria-*, text and comments (part names, see web/src/live/indexParts.ts) are kept, so labels keep working.
 Output is re-serialized by this module (never echoed), so the result is always well-formed and escaped.
@@ -49,8 +49,8 @@ def _value_ok(name, value):
         return False
     if "url(" in squashed and any(not t.startswith("#") for t in URL_REF.findall(squashed)):
         return False
-    if name == "style" and ("\\" in value or "@" in value or "/*" in value or "<" in value):
-        return False   # CSS escapes/comments/at-rules can hide all of the above
+    if "\\" in value or "@" in value or "/*" in value or "<" in value:
+        return False   # CSS escapes/comments/at-rules can hide all of the above (any presentation attribute is CSS)
     if name in ("href", "xlink:href"):
         v = value.strip()
         return bool(LOCAL_HREF.match(v) or DATA_IMAGE.match(v))

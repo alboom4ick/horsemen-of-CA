@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "deploy" / "gcp.sh"
 VALUES = {"GEMINI_API_KEY": "fake-gemini-5a1c", "ESPRESSO_API_KEY": "fake-espresso-77de",
-          "VONAGE_API_KEY": "fake-vonage-k-0b2f", "VONAGE_API_SECRET": "fake-vonage-s-93aa"}
+          "VONAGE_API_KEY": "fake-vonage-k-0b2f", "VONAGE_API_SECRET": "fake-vonage-s-93aa",
+          "GRADIUM_API_KEY": "fake-gradium-4e61", "TAVILY_API_KEY": "fake-tavily-c08d"}
 FAKE = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "$*" in
@@ -58,12 +59,13 @@ class DeployScript(unittest.TestCase):
         r = self.run_script(trace=True, UPDATE_SECRETS="1", FAKE_SECRETS_EXIST="1")
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         added = [line for line in self.stdin.read_text().splitlines() if line.startswith("STDIN")]
-        self.assertEqual(len(added), 4)
+        self.assertEqual(len(added), 6)
         for line, (name, var) in zip(added, [("gemini-api-key", "GEMINI_API_KEY"), ("espresso-api-key", "ESPRESSO_API_KEY"),
-                                             ("vonage-api-key", "VONAGE_API_KEY"), ("vonage-api-secret", "VONAGE_API_SECRET")]):
+                                             ("vonage-api-key", "VONAGE_API_KEY"), ("vonage-api-secret", "VONAGE_API_SECRET"),
+                                             ("gradium-api-key", "GRADIUM_API_KEY"), ("tavily-api-key", "TAVILY_API_KEY")]):
             self.assertIn(f"secrets versions add {name} ", line)
             self.assertTrue(line.endswith("=" + VALUES[var]), line)
-        self.assertIn("new version of secret vonage-api-secret added", r.stdout)
+        self.assertIn("new version of secret tavily-api-key added", r.stdout)
         self.assert_no_values(r.stdout, r.stderr, self.log.read_text())     # bash -x trace is stderr
 
     def test_existing_secrets_are_left_alone_by_default(self):

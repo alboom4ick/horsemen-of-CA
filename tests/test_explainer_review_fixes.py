@@ -153,6 +153,13 @@ class ShapesNeverCrash(TempCache):
 
 
 class CompileInputs(TempCache):
+    def test_sim_brief_reaches_compile_prompt(self):
+        with fake(resp()) as g:
+            deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "x5", "fresh": True,
+                                            "brief": "Compare runners with and without oxygen." + "z" * 3000})
+        text = str(g.call_args_list[0])
+        self.assertIn("EXPERIMENT BRIEF: Compare runners with and without oxygen.", text)
+        self.assertNotIn("z" * 2001, text)
     def test_compile_without_parts_ok(self):
         with fake(resp()):
             r = deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "x6", "fresh": True})
@@ -161,6 +168,35 @@ class CompileInputs(TempCache):
         with fake(resp()):
             deepzoom.api_explainer_compile({"skeleton": SKEL, "parts": [], "key": "x7"})
         self.assertTrue(list(Path(self._tmp.name).glob("explainer_*.json")))
+
+
+class Caps(unittest.TestCase):
+    def test_stepper_option_41_plus_chars_intact(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        out = deepzoom.validate_spec(sim, [], strict=True)
+        stage = next(p for p in out["params"] if p["id"] == "stage")
+        self.assertIn("Electron transport chain (inner membrane)", stage["options"])
+        long = "x" * 80
+        sim["params"][-1]["options"] = [long] * 3
+        self.assertEqual(deepzoom.validate_spec(sim, [], strict=True)["params"][-1]["options"][0], long)
+    def test_labels_fit_explainer_limit(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        sim["state"][0]["label"] = "y" * 80
+        self.assertEqual(deepzoom.validate_spec(sim, [], strict=True)["state"][0]["label"], "y" * 80)
+    def test_event_say_300_chars_intact(self):
+        sim = compile_to_simspec(load("cellular-respiration"))
+        sim["events"][0]["say"] = "s" * 300
+        self.assertEqual(deepzoom.validate_spec(sim, [], strict=True)["events"][0]["say"], "s" * 300)
+
+
+class WhatIfWording(TempCache):
+    def test_locked_whatif_names_the_real_button(self):
+        sim = json.loads(Path("tests/fixtures/cellular-respiration.simspec.json").read_text())
+        ans = {"say": "Adding lactate.", "patch": {"state": [{"id": "n_lactate", "label": "Lactate", "init": 0}]}}
+        with fake(ans): r = deepzoom.api_whatif({"spec": sim, "parts": [], "question": "add lactate", "locked": True})
+        self.assertIn("Rebuild model", r["say"])
+        self.assertNotIn("approve it to continue", r["say"])
+        self.assertIn("n_lactate", r["say"])
 
 
 if __name__ == "__main__":

@@ -41,8 +41,11 @@ narration) and the next explainer get. It never changes the picture on screen.
 
 Pressing **Bring it to life** no longer builds blindly: Gemini first *proposes* a skeleton (what is in the picture,
 which processes run, which controls you get). A **proposal card** shows it, you trim or leave things out, then
-**approve**; only then is the model *compiled* into a running simulation. The approved skeleton is locked, so the
-compile cannot add or drop anything you did not approve.
+**approve** it with **Build it**; only then is the model *compiled* into a running simulation. The approved skeleton
+is locked: the compiled model must contain every object, process and control you approved and nothing else, and
+everything you left out stays out (checked as whole words in labels and narration). Pictures without separate vector
+parts work too; the molecules are then drawn over the whole picture. A "what if…" that would need new parts of the
+model says so instead of adding them: choose **↻ Rebuild model** and approve a new plan that includes them.
 
 ### How it works
 

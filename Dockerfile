@@ -15,7 +15,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements-cloud.txt ./
 RUN pip install --no-cache-dir -r requirements-cloud.txt
-COPY deepzoom.py explainer.py exprcheck.py verification.py storage.py storage_gcp.py flows.py svgsafe.py ./
+COPY deepzoom.py explainer.py exprcheck.py schemas.py verification.py storage.py storage_gcp.py flows.py svgsafe.py ./
 COPY data/ ./data/
 COPY --from=web /web/dist ./web/dist
 # deepzoom_cache/ is written next to the code; fonts/ is not shipped (licence) and /fonts/... answers 404

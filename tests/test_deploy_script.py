@@ -90,5 +90,26 @@ class DeployScript(unittest.TestCase):
         self.assertIn("test_gemini-api-key", ok.stdout)
 
 
+class DockerImage(unittest.TestCase):
+    """The image copies the Python modules one by one: a new module the server imports must be on that list, or the
+    container builds fine and then dies at start (schemas.py was missed once)."""
+
+    def test_every_local_module_the_server_imports_is_copied(self):
+        import ast, re
+        copied = re.search(r"^COPY (deepzoom\.py[^\n]*) \./$", (ROOT / "Dockerfile").read_text(), re.M).group(1).split()
+        todo, seen = ["deepzoom"], set()
+        while todo:   # follow local imports from the server's entry point
+            mod = todo.pop()
+            if mod in seen or not (ROOT / f"{mod}.py").exists():
+                continue
+            seen.add(mod)
+            for n in ast.walk(ast.parse((ROOT / f"{mod}.py").read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Import):
+                    todo += [a.name.split(".")[0] for a in n.names]
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                    todo.append(n.module.split(".")[0])
+        self.assertEqual(sorted(f"{m}.py" for m in seen if f"{m}.py" not in copied), [])
+
+
 if __name__ == "__main__":
     unittest.main()

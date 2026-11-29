@@ -2,9 +2,17 @@
 # Deploy Wonderflow to Cloud Run. Idempotent: every step skips what already exists. Never prints secret values.
 #
 # Usage: deploy/gcp.sh            (PRINT_ONLY=1 deploy/gcp.sh  echoes the commands instead of running them)
+#        UPDATE_SECRETS=1 deploy/gcp.sh   also adds a new version of every existing secret from env / .env (rotation)
 # Env overrides: PROJECT REGION SERVICE BUCKET REPO RUN_SA VONAGE_BRAND ALLOWED_HOSTS_EXTRA (comma-separated) TAG
 set -euo pipefail
 cd "$(dirname "$0")/.."
+PRINT_ONLY="${PRINT_ONLY:-}"
+UPDATE_SECRETS="${UPDATE_SECRETS:-}"
+SECRET_PREFIX="${SECRET_PREFIX:-}"   # test hook (tests/test_deploy_script.py): only together with PRINT_ONLY=1
+if [ -n "$SECRET_PREFIX" ] && [ -z "$PRINT_ONLY" ]; then
+  echo "SECRET_PREFIX is a test hook and only works with PRINT_ONLY=1 (the service reads the unprefixed secrets)." >&2
+  exit 2
+fi
 
 PROJECT="${PROJECT:-berlinhack26ber-4184}"
 REGION="${REGION:-europe-west3}"
@@ -16,12 +24,10 @@ VONAGE_BRAND="${VONAGE_BRAND:-Deep Zoom}"
 ALLOWED_HOSTS_EXTRA="${ALLOWED_HOSTS_EXTRA:-}"
 TAG="${TAG:-$(git rev-parse --short HEAD 2>/dev/null || echo latest)}"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}/app:${TAG}"
-PRINT_ONLY="${PRINT_ONLY:-}"
 # secret name -> env var the app reads
 SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET)
 
 ENV_FILE="${ENV_FILE:-.env}"
-SECRET_PREFIX="${SECRET_PREFIX:-}"
 # read_secret VAR [check]: prints the value of VAR (environment, else ENV_FILE; surrounding quotes stripped), or with
 # "check" prints nothing and only exits 0 if it is non-empty.
 read_secret() {
@@ -62,9 +68,17 @@ if quiet g artifacts repositories describe "$REPO" --location "$REGION"; then ec
 else run g artifacts repositories create "$REPO" --repository-format docker --location "$REGION"; fi
 for pair in "${SECRETS[@]}"; do
   name="${SECRET_PREFIX}${pair%%:*}"; var="${pair##*:}"
-  if quiet g secrets describe "$name"; then echo "secret ${name} exists"; continue; fi
   # The value only ever travels python -> pipe -> gcloud (or /dev/null): never in a shell variable or argument,
   # so `bash -x` cannot print it.
+  if quiet g secrets describe "$name"; then
+    echo "secret ${name} exists"
+    [ -n "$UPDATE_SECRETS" ] || continue
+    if ! read_secret "$var" check; then echo "no value for ${var} in env or ${ENV_FILE}; secret ${name} NOT updated" >&2; exit 1; fi
+    if [ -n "$PRINT_ONLY" ]; then echo "+ (add a new version of secret ${name} from ${var}, value not shown)"; continue; fi
+    read_secret "$var" | g secrets versions add "$name" --data-file=- >/dev/null
+    echo "new version of secret ${name} added (the deploy below picks it up: :latest)"
+    continue
+  fi
   if ! read_secret "$var" check; then echo "no value for ${var} in env or ${ENV_FILE}; secret ${name} NOT created" >&2; exit 1; fi
   if [ -n "$PRINT_ONLY" ]; then echo "+ (create secret ${name} from ${var}, value not shown)"; read_secret "$var" >/dev/null; continue; fi
   read_secret "$var" | g secrets create "$name" --replication-policy automatic --data-file=- >/dev/null

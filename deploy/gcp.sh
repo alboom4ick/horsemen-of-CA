@@ -20,6 +20,32 @@ PRINT_ONLY="${PRINT_ONLY:-}"
 # secret name -> env var the app reads
 SECRETS=(gemini-api-key:GEMINI_API_KEY espresso-api-key:ESPRESSO_API_KEY vonage-api-key:VONAGE_API_KEY vonage-api-secret:VONAGE_API_SECRET)
 
+ENV_FILE="${ENV_FILE:-.env}"
+SECRET_PREFIX="${SECRET_PREFIX:-}"
+# read_secret VAR [check]: prints the value of VAR (environment, else ENV_FILE; surrounding quotes stripped), or with
+# "check" prints nothing and only exits 0 if it is non-empty.
+read_secret() {
+  VAR="$1" MODE="${2:-}" ENV_FILE="$ENV_FILE" python3 -I -c '
+import os, re, sys
+var = os.environ["VAR"]
+v = os.environ.get(var)
+if v is None:
+    try:
+        for line in open(os.environ["ENV_FILE"], encoding="utf-8"):
+            m = re.match(r"\s*(?:export\s+)?" + re.escape(var) + r"\s*=\s*(.*?)\s*$", line)
+            if m:
+                v = m.group(1)
+    except OSError:
+        pass
+v = (v or "").strip()
+if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"\x27":
+    v = v[1:-1]
+if os.environ["MODE"] == "check":
+    sys.exit(0 if v else 3)
+sys.stdout.write(v)
+'
+}
+
 say() { printf '== %s\n' "$*"; }
 run() { if [ -n "$PRINT_ONLY" ]; then printf '+'; printf ' %q' "$@"; printf '\n'; else "$@"; fi; }
 quiet() { "$@" >/dev/null 2>&1; }   # existence probes: always real, they only read
@@ -35,30 +61,13 @@ else run g storage buckets create "gs://${BUCKET}" --location "$REGION" --unifor
 if quiet g artifacts repositories describe "$REPO" --location "$REGION"; then echo "repo ${REPO} exists"
 else run g artifacts repositories create "$REPO" --repository-format docker --location "$REGION"; fi
 for pair in "${SECRETS[@]}"; do
-  name="${pair%%:*}"; var="${pair##*:}"
+  name="${SECRET_PREFIX}${pair%%:*}"; var="${pair##*:}"
   if quiet g secrets describe "$name"; then echo "secret ${name} exists"; continue; fi
-  if [ -n "$PRINT_ONLY" ]; then echo "+ (create secret ${name} from .env ${var}, value not shown)"; continue; fi
-  # value from the environment or .env (surrounding quotes stripped); piped to gcloud, never echoed
-  val="$(VAR="$var" python3 - <<'PY'
-import os, re
-var = os.environ["VAR"]
-v = os.environ.get(var)
-if v is None:
-    try:
-        for line in open(".env", encoding="utf-8"):
-            m = re.match(r"\s*(?:export\s+)?" + re.escape(var) + r"\s*=\s*(.*?)\s*$", line)
-            if m:
-                v = m.group(1)
-    except OSError:
-        pass
-v = (v or "").strip()
-if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-    v = v[1:-1]
-print(v, end="")
-PY
-)"
-  if [ -z "$val" ]; then echo "no value for ${var} in env or .env; secret ${name} NOT created" >&2; exit 1; fi
-  printf '%s' "$val" | g secrets create "$name" --replication-policy automatic --data-file=- >/dev/null
+  # The value only ever travels python -> pipe -> gcloud (or /dev/null): never in a shell variable or argument,
+  # so `bash -x` cannot print it.
+  if ! read_secret "$var" check; then echo "no value for ${var} in env or ${ENV_FILE}; secret ${name} NOT created" >&2; exit 1; fi
+  if [ -n "$PRINT_ONLY" ]; then echo "+ (create secret ${name} from ${var}, value not shown)"; read_secret "$var" >/dev/null; continue; fi
+  read_secret "$var" | g secrets create "$name" --replication-policy automatic --data-file=- >/dev/null
   echo "secret ${name} created"
 done
 

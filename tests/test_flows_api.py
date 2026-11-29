@@ -313,20 +313,23 @@ class Server(FlowsBase):
     def test_trust_proxy(self):
         seen = []
         with mock.patch.object(deepzoom, "rate_ok", side_effect=lambda ip: seen.append(ip) or True):
-            hdr = {"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}
+            hdr = {"X-Forwarded-For": "1.2.3.4, 9.9.9.9"}          # fake first entry, real one appended last
             with mock.patch.dict(os.environ, {"TRUST_PROXY": ""}):
                 self.req("/api/flows", headers=hdr)
             with mock.patch.dict(os.environ, {"TRUST_PROXY": "1"}):
                 self.req("/api/flows", headers=hdr)
+                self.req("/api/flows", headers={"X-Forwarded-For": "5.5.5.5, 9.9.9.9"})
+                self.req("/api/flows", headers={"X-Forwarded-For": " 9.9.9.9 "})
                 self.req("/api/flows")
-        self.assertEqual(seen, ["127.0.0.1", "203.0.113.7", "127.0.0.1"])
+                self.req("/api/flows", headers={"X-Forwarded-For": ""})
+        self.assertEqual(seen, ["127.0.0.1", "9.9.9.9", "9.9.9.9", "9.9.9.9", "127.0.0.1", "127.0.0.1"])
 
     def test_publish_rate_limit_uses_client_ip(self):
         with mock.patch.dict(os.environ, {"TRUST_PROXY": "1"}):
             body = {"flow": session(), "meta": {"title": "T", "subject": "physics"}}
             for _ in range(20):
-                self.assertEqual(self.req("/api/flows/publish", body, {"X-Forwarded-For": "198.51.100.1"})[0], 200)
-            self.assertEqual(self.req("/api/flows/publish", body, {"X-Forwarded-For": "198.51.100.1"})[0], 429)
+                self.assertEqual(self.req("/api/flows/publish", body, {"X-Forwarded-For": f"10.9.9.{_}, 198.51.100.1"})[0], 200)
+            self.assertEqual(self.req("/api/flows/publish", body, {"X-Forwarded-For": "7.7.7.7, 198.51.100.1"})[0], 429)
             self.assertEqual(self.req("/api/flows/publish", body, {"X-Forwarded-For": "198.51.100.2"})[0], 200)
 
     def test_host_env(self):

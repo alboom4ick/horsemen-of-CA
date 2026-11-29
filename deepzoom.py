@@ -1178,11 +1178,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def client_ip(self):
-        """The caller's address; behind Cloud Run (`TRUST_PROXY=1`) the first X-Forwarded-For address."""
+        """The caller's address; behind Cloud Run (`TRUST_PROXY=1`) the LAST X-Forwarded-For entry, the one
+        Google's front end appends (earlier entries are whatever the client sent, so they can't be trusted)."""
         if os.environ.get("TRUST_PROXY", "").strip() == "1":
-            first = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-            if first:
-                return first
+            last = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            if last:
+                return last
         return self.client_address[0]
 
     def _get_api(self, path, query):

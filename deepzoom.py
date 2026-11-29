@@ -691,7 +691,7 @@ def validate_spec(spec, part_keys, strict=True):
                                  "max": int(min(max(num(pt.get("max"), 40), 1), 200))})
 
     out["events"] = []
-    for ev in items("events", 8):
+    for ev in items("events", 24):
         try:
             sets = {k: check_expr(x, names) for k, x in (ev.get("set") or {}).items() if k in state_ids}
             out["events"].append({"when": check_expr(ev.get("when", ""), names), "say": str(ev.get("say") or "")[:160], "set": sets})

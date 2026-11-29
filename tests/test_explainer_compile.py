@@ -162,3 +162,18 @@ class CompileBiology(unittest.TestCase):
             {"kind": "birth", "rate": "0.2"}, {"kind": "death", "rate": "0.1"}, {"kind": "death", "rate": "0.3", "when": "t > 100"}]))
         self.assertEqual(sim["equations"]["na_out"],
                          "((0.5)*(na_in - na_out)) + (na_out*((0.2)) - na_out*((0.1) + (0.3)*(t > 100 ? 1 : 0)))")
+
+    def _gate(self, n):
+        s = load("pendulum")   # 1 event of its own + n transitions on a two-state gate
+        s["processes"].append({"id": "gate", "label": "Gate", "type": "transition", "of": "bob", "states": ["a", "b"],
+                               "initial": "a", "transitions": [{"from": "a" if i % 2 == 0 else "b", "to": "b" if i % 2 == 0 else "a",
+                                                                "after": i + 1} for i in range(n)]})
+        return s
+    def test_many_events_survive_validate_spec(self):
+        sim = compile_to_simspec(self._gate(9))
+        self.assertEqual(len(sim["events"]), 10)
+        out = deepzoom.validate_spec(sim, ["pivot", "string", "bob"], strict=True)
+        self.assertEqual(len(out["events"]), 10)
+    def test_too_many_events_rejected(self):
+        from explainer import SpecError
+        with self.assertRaisesRegex(SpecError, "events: 25 > 24"): compile_to_simspec(self._gate(24))

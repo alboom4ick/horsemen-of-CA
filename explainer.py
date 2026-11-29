@@ -388,7 +388,7 @@ WIDGETS = ("slider", "toggle", "select", "stepper")
 _PASSTHROUGH_VIEWS = ("bindings", "attach", "vectors", "trails", "flows", "plots", "readouts")
 
 
-MAX_STATE, MAX_DERIVED, MAX_PARAMS, MAX_EXPR = 24, 24, 8, 400   # deepzoom.validate_spec limits
+MAX_STATE, MAX_DERIVED, MAX_PARAMS, MAX_EVENTS, MAX_EXPR = 24, 24, 8, 24, 400   # deepzoom.validate_spec limits
 
 
 def _fmt(n):
@@ -495,7 +495,7 @@ def _process_terms(spec):
 def _check_sizes(sim):
     """deepzoom.validate_spec would cut these lists or reject the expressions; fail loudly instead."""
     errs = [f"{k}: {len(sim[k])} > {n} allowed in a SimSpec"
-            for k, n in (("state", MAX_STATE), ("derived", MAX_DERIVED), ("params", MAX_PARAMS)) if len(sim[k]) > n]
+            for k, n in (("state", MAX_STATE), ("derived", MAX_DERIVED), ("params", MAX_PARAMS), ("events", MAX_EVENTS)) if len(sim[k]) > n]
     exprs = list(sim["equations"].items()) + [(d["id"], d["expr"]) for d in sim["derived"]]
     errs += [f"expression for '{k}' is {len(e)} chars > {MAX_EXPR}" for k, e in exprs if len(e) > MAX_EXPR]
     if errs:

@@ -43,7 +43,7 @@ export interface AppState {
   depth: Depth;                 // how much detail new levels and explainers get (saved with the chat)
   journeyOpen: boolean;
   messages: Msg[];
-  status: {text: string; t0: number} | null;
+  status: {text: string; t0: number; owner?: string} | null;   // owner: a level whose background work it describes
   toast: {text: string; n: number} | null;
   hint: string | null;          // hover hint over the picture ("Zoom into …")
   sub: {text: string; n: number} | null;   // current subtitle
@@ -120,5 +120,7 @@ export function setDepth(depth: Depth) { set({depth}); }
 /* ---------- small UI bits ---------- */
 let toastN = 0;
 export function toast(text: string) { set({toast: {text, n: ++toastN}}); }
-export function status(text: string | null) { set({status: text ? {text, t0: Date.now()} : null}); }
+/** The status pill. With `owner`, it is about that level's background work (a picture being redrawn) and shows only while
+    that level is on screen. */
+export function status(text: string | null, owner?: string) { set({status: text ? {text, t0: Date.now(), owner} : null}); }
 export function hint(text: string | null) { if (get().hint !== text) set({hint: text}); }

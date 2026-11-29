@@ -1,0 +1,135 @@
+{
+  "title": "What sets a pendulum's beat",
+  "explain": "Pull the bob aside and let go. Try changing the length, then the gravity.",
+  "time_scale": 1,
+  "state": [
+    {
+      "id": "theta",
+      "label": "Angle",
+      "unit": "rad",
+      "init": 0.349
+    },
+    {
+      "id": "omega",
+      "label": "Angular velocity",
+      "unit": "rad/s",
+      "init": 0
+    }
+  ],
+  "params": [
+    {
+      "id": "g",
+      "label": "Gravity",
+      "unit": "m/s²",
+      "value": 9.81,
+      "min": 1,
+      "max": 25,
+      "widget": "slider"
+    },
+    {
+      "id": "len",
+      "label": "String length",
+      "unit": "m",
+      "value": 1,
+      "min": 0.3,
+      "max": 3,
+      "widget": "slider"
+    },
+    {
+      "id": "c",
+      "label": "Air damping",
+      "unit": "1/s",
+      "value": 0.05,
+      "min": 0,
+      "max": 1,
+      "widget": "slider"
+    }
+  ],
+  "derived": [
+    {
+      "id": "period",
+      "label": "Period (small swings)",
+      "unit": "s",
+      "expr": "2*pi*sqrt(len/g)"
+    }
+  ],
+  "equations": {
+    "theta": "omega",
+    "omega": "-(g/len)*sin(theta) - c*omega"
+  },
+  "events": [
+    {
+      "when": "abs(theta) > 1.5",
+      "set": {},
+      "say": "That is a huge swing. The small-angle formula no longer holds."
+    }
+  ],
+  "presets": [
+    {
+      "label": "Earth",
+      "set": {
+        "g": 9.81
+      }
+    },
+    {
+      "label": "Moon",
+      "set": {
+        "g": 1.62
+      }
+    },
+    {
+      "label": "Jupiter",
+      "set": {
+        "g": 24.79
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "part": "string",
+      "attr": "rotate",
+      "expr": "deg(theta)",
+      "origin": [
+        0,
+        0
+      ],
+      "increase_moves": "right"
+    },
+    {
+      "part": "bob",
+      "attr": "rotate",
+      "expr": "deg(theta)",
+      "origin": [
+        0,
+        0
+      ],
+      "increase_moves": "right"
+    }
+  ],
+  "trails": [
+    {
+      "part": "bob",
+      "color": "#D97757"
+    }
+  ],
+  "plots": [
+    {
+      "title": "Angle vs time",
+      "series": [
+        "theta"
+      ]
+    }
+  ],
+  "readouts": [
+    "period"
+  ],
+  "challenge": {
+    "goal": "Make the period exactly 2 seconds",
+    "check": "abs(period - 2) < 0.03"
+  },
+  "what_if": [
+    "What if we were on the Moon?",
+    "Make the string four times longer",
+    "Remove the air"
+  ]
+}

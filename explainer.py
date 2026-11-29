@@ -707,6 +707,28 @@ def envelope(role, context, task, output, constraints):
             f"OUTPUT: {output}\n\nCONSTRAINTS:\n" + "\n".join(f"- {c}" for c in constraints))
 
 
+OBJECT_KINDS = ("body", "particle", "molecule", "compartment", "membrane", "organelle", "organism", "field", "wave",
+                "path", "instrument", "source")
+
+# Rules the validator enforces, stated in both prompts so the model gets them right the first time.
+ID_RULES = [
+    "Every id matches ^[a-z][a-z0-9_]{0,19}$ (lowercase, at most 20 characters); generated ids such as st_<process id> and "
+    "<process id>_<state> must stay within 24 characters.",
+    "Reserved ids you may not use: stage, t, pi, the function names (sin, cos, sqrt, min, max, ...), and any id starting with st_ or tm_.",
+]
+
+COMPILE_RULES = [
+    "Narration 'at' is exactly 'start', a sequence step id, or an event id.",
+    "Presets may set only param, bool or enum quantities.",
+    "Widget pairing: drag needs a state quantity; slider, select and toggle need a param, enum or bool quantity.",
+    "objects.part and every binding part must be a key from PARTS; with no PARTS, leave part out.",
+    "scope.excludes terms (case-insensitive) may not appear in any label (objects, quantities, processes), narration text, "
+    "process name or say.",
+    "Every reactant, product and transported species needs a count quantity (role count) whose 'of' is that object "
+    "(and 'in' the compartment when compartments are used); molecules named in a balance_check need a formula.",
+]
+
+
 def depth_block():
     lines = ["DEPTH (meta.depth decides how much the explainer carries; the learner chose it):"]
     for d in DEPTHS:
@@ -746,6 +768,8 @@ SYSTEM_PROPOSE = envelope(
      "scope.excludes lists 2-5 tempting but off-topic items; they may not appear in any label.",
      "scope.simplifications states every illustrative number (for example 'about 30 ATP per glucose').",
      "Control widgets: slider, toggle, select or stepper.",
+     f"Object kind is one of: {', '.join(OBJECT_KINDS)}.",
+     *ID_RULES,
      "Say only what is established science, at the requested depth."])
 
 SYSTEM_COMPILE = envelope(
@@ -757,6 +781,7 @@ SYSTEM_COMPILE = envelope(
     "meta.depth, scope and process types.",
     "ONLY the ExplainerSpec JSON object. Schema summary: " + SCHEMA_SUMMARY.replace("\n", " "),
     ["Use only skeleton object, process and control ids; never add or rename them, never change meta.depth or a process type.",
+     *ID_RULES, *COMPILE_RULES,
      "Every param, bool and enum quantity is a skeleton control id and has an entry in controls.",
      "Keep counts per molecule species (role count, 'of' the species) and give formulas on molecules so reactions balance; "
      "list the elements in balance_check.",

@@ -55,3 +55,14 @@ class Api(unittest.TestCase):
         with fake(ans): r = deepzoom.api_whatif({"spec": sim, "parts": [], "question": "add lactate", "locked": True})
         self.assertEqual(r["needs_approval"], ["n_lactate"])
         self.assertNotIn("n_lactate", {s["id"] for s in r["spec"]["state"]})
+
+class PromptRules(unittest.TestCase):
+    def test_compile_states_validator_rules(self):
+        from explainer import SYSTEM_COMPILE as S
+        for phrase in ("^[a-z][a-z0-9_]{0,19}$", "stage", "st_", "tm_", "24 characters", "'start'", "Presets may set only",
+                       "drag needs a state", "key from PARTS", "formula", "'of'", "scope.excludes"):
+            self.assertIn(phrase, S)
+    def test_propose_states_skeleton_rules(self):
+        from explainer import SYSTEM_PROPOSE as S, OBJECT_KINDS
+        for phrase in ("^[a-z][a-z0-9_]{0,19}$", "stage, t, pi", "st_", "tm_") + OBJECT_KINDS:
+            self.assertIn(phrase, S)

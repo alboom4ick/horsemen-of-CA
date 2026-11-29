@@ -52,7 +52,9 @@ export async function go(action: Action, rect?: DOMRect | null) {
   status(get().tavily ? "Checking sources and planning…" : action.type === "question" ? "Thinking about your question…" : "Planning the next level…");
   const typing = msgTyping();
   try {
-    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth});
+    const context = parent ? {title: parent.title, subject: parent.subject, kind: parent.picture_kind, narration: parent.narration,
+                               experiment: parent.via === "experiment" || !!parent.sim_brief} : undefined;
+    const lvl = await api.level({topic: get().topic ?? "", path: titles(parent), action, depth: get().depth, context});
     if (!ok()) return;
     patchNode(id, {...lvl, state: "drawing"});
     replaceMsg(typing, {t: "level", nodeId: id});
@@ -131,7 +133,7 @@ export async function verify(id: string) {
     const next = [n.alt_prompt, nv?.better_prompt, bv?.better_prompt].find(q => q && !tried.has(q.toLowerCase()));
     if (!next) break;
     tried.add(next.toLowerCase());
-    if (get().cur === id && !get().busy) status("That picture came out wrong — drawing a simpler one…");
+    if (!get().busy) status("That picture came out wrong — drawing a simpler one…", id);
     try {
       const d = await api.draw({prompt: next, title: n.title});
       if (!ok()) return;
@@ -144,7 +146,7 @@ export async function verify(id: string) {
     const x = node(id); if (!x) return;
     if (points(x.verify) > points(best.verify)) best = snap(x);
   }
-  if (get().cur === id && !get().busy && !get().live.loading) status(null);
+  if (get().status?.owner === id) status(null);   // only our own pill: never one that newer work put up
   if (!node(id)) return;
   if (node(id)!.svg !== best.svg && !inUse()) { patchNode(id, {...best, sim: null}); if (get().cur === id) swapPicture(node(id)!); }
   const now = node(id)!;

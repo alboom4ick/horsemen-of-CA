@@ -36,7 +36,9 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 export const api = {
   config: () => fetch("/api/config").then(r => r.json() as Promise<{gradium: boolean; stt?: boolean; tavily?: boolean; model: string}>),
-  level: (b: {topic: string; path: string[]; action: Action; current?: string; depth?: Depth}) => post<LevelResponse>("/api/level", b),
+  level: (b: {topic: string; path: string[]; action: Action; current?: string; depth?: Depth;
+              context?: {title?: string; subject?: string; kind?: string; narration?: string; experiment?: boolean}}) =>
+    post<LevelResponse>("/api/level", b),
   options: (b: {topic: string; path: string[]; mode?: "wider"}) => post<{options: Direction[]}>("/api/options", b),
   draw: (b: {prompt: string; title?: string; subject?: string; kind?: string}) => post<DrawResponse>("/api/draw", b),
   verify: (b: {png: string; topic: string; title: string; prompt: string; narration?: string; replacement?: boolean}) =>

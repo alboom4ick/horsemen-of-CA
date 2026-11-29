@@ -87,6 +87,12 @@ Content rules:
   "Eye and brain" (the visual pathway: eye, optic nerve, brain). Prefer the most natural physical container first.
 - Every level goes one step deeper or into a new angle compared with the path so far. Never repeat a previous level.
 - Depth has no fixed end: finer scales (object -> part -> tissue -> cell -> molecule -> atom) or deeper context (mechanism, history, data, geography).
+- Keep the LENS of the CURRENT PICTURE. A label means what it does in that picture's subject and science, not the everyday object
+  with the same name. In a physics or engineering diagram, zoom into the physics of the part (a pendulum's "String" -> tension and
+  the forces along the string, the length that sets the period; a "Spring" -> Hooke's law), never the material it is made of
+  (yarn, fibres, weaving). In an anatomy picture, zoom into the organ's structure and function; in a map, into the place.
+  Go to the material or a much smaller scale only when the current picture is about that or the learner asks for it.
+- An EXPERIMENT picture is a physics or chemistry setup: every zoom stays inside that experiment's science.
 
 Rules for picture_prompt (Espresso turns words into exactly one picture and remembers nothing, so put everything into the prompt):
 - Begin with the kind of picture: "a labelled diagram of ...", "cross-section of ..., labelled", "a <thing>, side view",
@@ -125,7 +131,8 @@ narration mentions is at most "minor" (missing parts are never "major")."""
 
 ACTIONS = {
     "start": 'Create the first level: an inviting overview picture of "{value}" with its main parts labelled.',
-    "part": 'The learner clicked the label "{value}" in the current picture. Zoom into "{value}": show it in more detail, one level deeper.',
+    "part": ('The learner clicked the label "{value}" in the current picture. Zoom into "{value}" AS IT MATTERS IN THE CURRENT '
+             'PICTURE: show it in more detail, one level deeper, through the same lens (see CURRENT PICTURE).'),
     "option": 'The learner chose this direction: "{value}". Create that level.',
     "wider": ('The learner zoomed OUT from "{current}" to see the bigger picture: "{value}". Create a WIDER level that contains '
               '"{current}" as one of its labelled parts. In picture_prompt name that part with a short, plain label (for example '
@@ -611,7 +618,13 @@ def api_level(req):
     action = req.get("action") if isinstance(req.get("action"), dict) else {}
     kind = action.get("type", "start")
     value = str(action.get("value", "")).strip()[:300]
-    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n"
+    ctx = req.get("context") if isinstance(req.get("context"), dict) else {}
+    here = ""
+    if ctx.get("title"):   # what the picture on screen is about: the lens every zoom keeps
+        here = (f"CURRENT PICTURE: {txt(ctx.get('title'), 120)}" + (f" — {txt(ctx.get('subject'), 80)}" if ctx.get("subject") else "")
+                + (f" ({txt(ctx.get('kind'), 20)})" if ctx.get("kind") else "") + (" — an EXPERIMENT setup" if ctx.get("experiment") else "")
+                + (f"\nITS NARRATION: {txt(ctx.get('narration'), 600)}" if ctx.get("narration") else "") + "\n")
+    user = (f"TOPIC: {txt(req.get('topic'), 300)}\nPATH SO FAR: {path_text(req.get('path'))}\n{here}"
             f"ACTION: {ACTIONS.get(kind, ACTIONS['question']).format(value=value, current=str(req.get('current', ''))[:120])}\n"
             f"{depth_line}")
     facts = tavily(search_query(req, kind, value))

@@ -24,8 +24,8 @@ MAX_PICTURES = 8 * 1024 * 1024                 # 8 MB per wonderflow
 MAX_DOC = 900 * 1024                           # the stored document without pictures (Firestore limit is 1 MiB)
 PUBLISH_LIMIT, PUBLISH_WINDOW = 20, 3600.0     # publishes per client per hour (per process)
 PAGE = 24
-NODE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")   # the web app makes "n<seq>"; ids are spliced into SVG id="…"
-SOURCE_URL = re.compile(r"^https?://[^\s<>\"']+$", re.I)   # node.sources[].url becomes an <a href>
+NODE_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")      # used with fullmatch (a trailing newline can't pass)   # the web app makes "n<seq>"; ids are spliced into SVG id="…"
+SOURCE_URL = re.compile(r"https?://", re.I)   # node.sources[].url becomes an <a href>: only the scheme matters
 SHA_REF = re.compile(r"^sha:([0-9a-f]{64})$")
 DENIED = "This wonderflow can't be changed from this browser."
 CLAIMS = ("author", "verified", "institution", "forked_from", "forkedFrom", "published")   # only the server sets these
@@ -59,7 +59,7 @@ def _key_hash(key):
 
 def _owned(store, fid, key):
     """-> the stored doc when `key` is its publisher key, else None (unknown and wrong look the same)."""
-    if not isinstance(fid, str) or not storage.FLOW_ID_RE.match(fid) or not isinstance(key, str) or not key:
+    if not isinstance(fid, str) or not storage.FLOW_ID_RE.fullmatch(fid) or not isinstance(key, str) or not key:
         return None
     doc = store.get_flow(fid)
     if not doc or not secrets.compare_digest(str(doc.get("publisher_key_hash", "")), _key_hash(key)):
@@ -75,7 +75,7 @@ def _author(store, token):
 
 
 def _forked_from(store, ref):
-    if not isinstance(ref, dict) or not isinstance(ref.get("id"), str) or not storage.FLOW_ID_RE.match(ref["id"]):
+    if not isinstance(ref, dict) or not isinstance(ref.get("id"), str) or not storage.FLOW_ID_RE.fullmatch(ref["id"]):
         return None
     src = store.get_flow(ref["id"])
     if not src:
@@ -87,12 +87,12 @@ def _forked_from(store, ref):
 
 
 def _is_id(v):
-    return isinstance(v, str) and bool(NODE_ID.match(v))
+    return isinstance(v, str) and bool(NODE_ID.fullmatch(v))
 
 
 def _check_ids(flow, nodes, order):
     """Every level id the viewer uses (keys, node.id, parent, children, order, cur) must be a plain id: the web app
-    puts them into HTML (stage.ts: scopeIds prefix). Also node.sources must be http(s) links. -> FlowError 400."""
+    puts them into HTML (stage.ts: scopeIds prefix). -> FlowError 400."""
     bad = FlowError(400, "Bad level id in the wonderflow.")
     for key, node in nodes.items():
         if not _is_id(key) or not isinstance(node, dict) or node.get("id") != key:
@@ -102,10 +102,6 @@ def _check_ids(flow, nodes, order):
         children = node.get("children", {})
         if not isinstance(children, dict) or not all(_is_id(c) for c in children.values()):
             raise bad
-        sources = node.get("sources", [])
-        if not isinstance(sources, list) or not all(
-                isinstance(x, dict) and isinstance(x.get("url"), str) and SOURCE_URL.match(x["url"]) for x in sources):
-            raise FlowError(400, "Level sources must be http(s) links.")
     if not all(_is_id(o) for o in order) or (flow.get("cur") is not None and not _is_id(flow["cur"])):
         raise bad
 
@@ -117,13 +113,17 @@ def _pictures(store, nodes, order):
         if not isinstance(node, dict):
             raise FlowError(400, "Each level must be an object.")
         node = dict(node)
+        if "sources" in node:   # keep only http(s) links (React escapes the rest of the URL); drop anything else
+            src = node["sources"] if isinstance(node["sources"], list) else []
+            node["sources"] = [x for x in src if isinstance(x, dict) and isinstance(x.get("url"), str)
+                               and SOURCE_URL.match(x["url"])]
         svg = node.pop("svg", None)
         if svg is None or svg == "":
             out[nid] = node
             continue
         if not isinstance(svg, str):
             raise FlowError(400, "A level picture must be SVG text.")
-        ref = SHA_REF.match(svg)
+        ref = SHA_REF.fullmatch(svg)
         if ref and store.get_picture(ref.group(1)) is not None:   # already published (sanitized) picture
             node["svg"] = svg
             out[nid] = node
@@ -144,7 +144,7 @@ def _pictures(store, nodes, order):
         out[nid] = node
     cover = None
     for nid in list(order) + list(out):
-        m = SHA_REF.match(str((out.get(nid) or {}).get("svg", "")))
+        m = SHA_REF.fullmatch(str((out.get(nid) or {}).get("svg", "")))
         if m:
             cover = m.group(1)
             break
@@ -224,13 +224,13 @@ def publish(req, client_ip):
 def get(fid):
     """-> {id, meta, flow (pictures inline), author, forked_from?, created, updated}."""
     store = storage.get()
-    doc = store.get_flow(fid) if isinstance(fid, str) and storage.FLOW_ID_RE.match(fid) else None
+    doc = store.get_flow(fid) if isinstance(fid, str) and storage.FLOW_ID_RE.fullmatch(fid) else None
     if not doc:
         raise FlowError(404, "This wonderflow doesn't exist (or was unpublished).")
     nodes = {}
     for nid, node in (doc["flow"].get("nodes") or {}).items():
         node = dict(node)
-        m = SHA_REF.match(str(node.get("svg", "")))
+        m = SHA_REF.fullmatch(str(node.get("svg", "")))
         if m:
             data = store.get_picture(m.group(1))
             if data is None:
@@ -278,7 +278,7 @@ def gallery(query):
 
 def picture(sha):
     """-> sanitized SVG bytes; 404 for a malformed or unknown hash."""
-    data = storage.get().get_picture(sha) if isinstance(sha, str) and storage.SHA_RE.match(sha) else None
+    data = storage.get().get_picture(sha) if isinstance(sha, str) and storage.SHA_RE.fullmatch(sha) else None
     if data is None:
         raise FlowError(404, "No such picture.")
     return data
